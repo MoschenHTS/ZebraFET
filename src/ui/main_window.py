@@ -849,6 +849,8 @@ class MainWindow(QMainWindow):
                     day_index = max(0, first_incomplete_day - 1)
                     self.experiment_page.day_tabs.setCurrentIndex(day_index)
 
+            # ProjectManager doesn't sync to the registry on load, only on writes.
+            self.project_manager._sync_to_registry()
             self.hub_page.populate_project_grid()
         except Exception as e:
             log.error(f"Error while setting up project pages: {e}", exc_info=True)

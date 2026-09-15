@@ -178,6 +178,20 @@ class TestAbbottCorrection:
         results = run_worker(abbott=True, mode="auto")
         assert results["lc50_results"].get("bootstrap_method") == "rigorous"
 
+    def test_rigorous_bootstrap_does_not_require_abbott(self):
+        """Count data comes from the same rows regardless of Abbott's correction.
+
+        _prepare_day() used to build count_data/control_counts only inside the
+        abbott_on branch, so a fit with Abbott off silently fell back to the
+        coarser case-resampling bootstrap for no statistical reason, widening
+        the reported LC50 CI. Whether the rigorous method is available must
+        track only the availability of real per-well counts, which is
+        unconditional.
+        """
+        results = run_worker(abbott=False, mode="auto")
+        assert results["abbott_applied"] is False
+        assert results["lc50_results"].get("bootstrap_method") == "rigorous"
+
 
 class TestReferenceControlSelection:
     """The reference control is the operator's choice and must reach every stage."""

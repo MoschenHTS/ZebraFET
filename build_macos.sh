@@ -27,7 +27,7 @@ cd "$SCRIPT_DIR"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 
 APP_NAME="ZebraFET"
-VERSION="2.2.0"  # Keep in sync with src/core/constants.py APP_VERSION
+VERSION="2.2.1"  # Keep in sync with src/core/constants.py APP_VERSION
 BUNDLE_ID="com.zebralab.zebrafet"
 DIST_DIR="dist"
 BUILD_DIR="build"

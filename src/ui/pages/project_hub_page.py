@@ -2,6 +2,7 @@
 import datetime
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -9,11 +10,11 @@ import sys
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QPushButton, QLabel,
                              QHBoxLayout, QMessageBox, QScrollArea, QGridLayout,
                              QMenu, QSizePolicy, QFrame, QFileDialog, QGraphicsBlurEffect,
-                             QApplication)
+                             QApplication, QInputDialog)
 from PySide6.QtCore import Qt, Signal, QObject, QThread
 from PySide6.QtGui import QFont, QPixmap, QDragEnterEvent, QDropEvent, QResizeEvent
 
-from src.core.utils import resource_path, get_registry_db_path, get_projects_base_dir
+from src.core.utils import resource_path
 from src.database.registry import ProjectRegistry
 from src.ui.typography import scaled_pt
 
@@ -85,10 +86,11 @@ class ProjectCard(QFrame):
     An interactive card showing a single project's metadata from the registry.
     Right-click for Open Folder / Export / Delete options.
     """
-    clicked = Signal(str)               # project directory path
-    delete_requested = Signal(str)      # project directory path
-    open_folder_requested = Signal(str) # project directory path
-    export_requested = Signal(str)      # project directory path
+    clicked = Signal(str)                 # project directory path
+    delete_requested = Signal(str)        # project directory path
+    open_folder_requested = Signal(str)   # project directory path
+    export_requested = Signal(str)        # project directory path
+    rename_requested = Signal(str, str)   # project directory path, current display name
 
     def __init__(self, registry_row: dict, parent=None):
         super().__init__(parent)
@@ -151,12 +153,15 @@ class ProjectCard(QFrame):
     def contextMenuEvent(self, event):
         menu = QMenu(self)
         open_action = menu.addAction("Open Project Folder")
+        rename_action = menu.addAction("Rename Project")
         export_action = menu.addAction("Export Project...")
         menu.addSeparator()
         delete_action = menu.addAction("Delete Project")
         action = menu.exec(self.mapToGlobal(event.pos()))
         if action == open_action:
             self.open_folder_requested.emit(self.project_dir_path)
+        elif action == rename_action:
+            self.rename_requested.emit(self.project_dir_path, self.project_name)
         elif action == export_action:
             self.export_requested.emit(self.project_dir_path)
         elif action == delete_action:
@@ -171,6 +176,7 @@ class ProjectHubPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAcceptDrops(True)
+        from src.core.utils import get_registry_db_path
         self._registry = ProjectRegistry(get_registry_db_path())
         self._stretch_row: int = -1
         self._init_ui()
@@ -320,6 +326,7 @@ class ProjectHubPage(QWidget):
             card = ProjectCard(registry_row)
             card.clicked.connect(self.project_path_selected.emit)
             card.open_folder_requested.connect(self._open_project_folder)
+            card.rename_requested.connect(self._rename_project)
             card.export_requested.connect(self._export_project)
             card.delete_requested.connect(self._delete_project)
             self.project_grid_layout.addWidget(card, row, col)
@@ -350,6 +357,7 @@ class ProjectHubPage(QWidget):
         self.project_path_selected.emit(path)
 
     def _browse_for_project(self):
+        from src.core.utils import get_projects_base_dir
         try:
             default_dir = get_projects_base_dir()
         except PermissionError:
@@ -449,3 +457,74 @@ class ProjectHubPage(QWidget):
         except OSError as e:
             log.error(f"Failed to delete project '{project_name}': {e}")
             QMessageBox.critical(self, "Error", f"Failed to delete project:\n{e}")
+
+    def _rename_project(self, project_dir_path: str, current_name: str):
+        """Rename a project's folder, .db file, and registry entry together."""
+        new_name, ok = QInputDialog.getText(
+            self, "Rename Project", "New project name:", text=current_name
+        )
+        if not ok or not new_name.strip():
+            return
+
+        sanitized = re.sub(r'[<>:"/\\|?*]', '_', new_name.strip())
+        if not sanitized:
+            QMessageBox.warning(self, "Invalid Name", "Please enter a valid project name.")
+            return
+
+        old_folder_name = os.path.basename(project_dir_path)
+        if sanitized == old_folder_name:
+            return
+
+        new_dir_path = os.path.join(os.path.dirname(project_dir_path), sanitized)
+        if os.path.exists(new_dir_path):
+            QMessageBox.warning(
+                self, "Name Already Used",
+                f"A project folder named '{sanitized}' already exists."
+            )
+            return
+
+        existing_names = {row["project_name"] for row in self._registry.list_projects()}
+        if sanitized in existing_names:
+            QMessageBox.warning(
+                self, "Name Already Used",
+                f"A project named '{sanitized}' is already registered."
+            )
+            return
+
+        try:
+            os.rename(project_dir_path, new_dir_path)
+        except OSError as e:
+            log.error(f"Failed to rename project folder '{project_dir_path}': {e}")
+            QMessageBox.critical(self, "Rename Failed", f"Could not rename the project folder:\n{e}")
+            return
+
+        try:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                old_db_file = os.path.join(new_dir_path, f"{old_folder_name}.db{suffix}")
+                if os.path.exists(old_db_file):
+                    new_db_file = os.path.join(new_dir_path, f"{sanitized}.db{suffix}")
+                    os.rename(old_db_file, new_db_file)
+        except OSError as e:
+            log.error(f"Failed to rename project database files in '{new_dir_path}': {e}")
+            try:
+                os.rename(new_dir_path, project_dir_path)
+            except OSError as rollback_error:
+                log.error(f"Rollback of folder rename also failed: {rollback_error}")
+            QMessageBox.critical(self, "Rename Failed", f"Could not rename the project database:\n{e}")
+            return
+
+        try:
+            from src.core.project_manager import ProjectManager
+            new_manager = ProjectManager(new_dir_path)
+            new_manager.update_project_info(project_name=sanitized)
+            new_manager.close()
+            self._registry.remove_project(current_name)
+        except Exception as e:
+            log.error(f"Failed to update registry after renaming '{project_dir_path}': {e}", exc_info=True)
+            QMessageBox.critical(
+                self, "Rename Partially Failed",
+                f"The project folder was renamed, but updating its record failed:\n{e}\n"
+                "Reopen the project from the hub to refresh it."
+            )
+
+        self.populate_project_grid()

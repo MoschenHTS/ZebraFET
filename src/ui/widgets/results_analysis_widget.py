@@ -467,20 +467,25 @@ class AnalysisWorker(QObject):
         )
 
         plot_data = self._prepare_plot_data(statistical_df, "dead")
-        count_data = None
-        control_counts = None
         if abbott_on:
             plot_data = [
                 {**p, "y": abbott_correct(p["y"], control_pct)} for p in plot_data
             ]
-            subs = statistical_df[statistical_df["conc_type"] == "Substrate"]
-            count_data = [
-                {"x": float(r["conc_value"]), "k": int(r["dead"]), "n": int(evaluable_n(r))}
-                for _, r in subs.iterrows()
-                if evaluable_n(r) > 0 and r["conc_value"] > 0
-            ]
-            ctrl = select_control_rows(statistical_df, self.control_mode)
-            control_counts = (int(ctrl["dead"].sum()), int(evaluable_n(ctrl).sum()))
+
+        # Built unconditionally: the rigorous, count-aware bootstrap in
+        # _resolve_bootstrap_ci() has no dependency on Abbott's correction, only
+        # on whether real per-well counts are available — which they always
+        # are. Gating this behind abbott_on left every fit with Abbott's
+        # correction off using the coarser case-resampling bootstrap for no
+        # statistical reason, silently widening the reported LC50 CI.
+        subs = statistical_df[statistical_df["conc_type"] == "Substrate"]
+        count_data = [
+            {"x": float(r["conc_value"]), "k": int(r["dead"]), "n": int(evaluable_n(r))}
+            for _, r in subs.iterrows()
+            if evaluable_n(r) > 0 and r["conc_value"] > 0
+        ]
+        ctrl = select_control_rows(statistical_df, self.control_mode)
+        control_counts = (int(ctrl["dead"].sum()), int(evaluable_n(ctrl).sum()))
 
         return (summary_df, statistical_df, plot_data, count_data,
                 control_counts, abbott_on, control_pct)
