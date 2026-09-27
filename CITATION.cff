@@ -5,6 +5,10 @@ title: "ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD
 version: "2.2.1"
 date-released: "2026-07-30"
 doi: "10.5281/zenodo.20183712"
+identifiers:
+  - type: other
+    value: "INPI BR512026001141-8"
+    description: "Brazilian National Institute of Industrial Property (INPI) software registration"
 license: GPL-3.0
 repository-code: "https://github.com/MoschenHTS/ZebraFET"
 url: "https://doi.org/10.5281/zenodo.20183712"
