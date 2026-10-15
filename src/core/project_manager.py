@@ -14,6 +14,7 @@ from src.core.constants import (
     LIVE_STATUSES as _LIVE_STATUSES,
     DEAD_STATUSES as _DEAD_STATUSES,
     STATUS_ABSENT,
+    STATUS_LIVE_EMBRYO,
 )
 
 log = logging.getLogger(__name__)
@@ -644,6 +645,8 @@ class ProjectManager:
                     "INSERT INTO well_lethal_conditions (day, plate_index, well_id, condition) VALUES (?, ?, ?, ?)",
                     (day, plate_index, well_id, cond),
                 )
+            if not auto_filled:
+                self._carry_forward(day + 1)
         self._transact(_write)
 
     # ------------------------------------------------------------------
@@ -944,44 +947,89 @@ class ProjectManager:
 
     def propagate_day_data(self, from_day: int, to_day: int) -> None:
         """
-        Copy well observations from from_day into to_day,
-        carrying statuses but clearing notes and sublethal conditions.
-        Only runs if to_day has no existing observations.
+        Fill every assigned well on to_day that lacks an observation, carrying the
+        previous day's status (and lethal conditions for dead wells) forward.
+        Hand-entered rows are never changed; derived rows are brought up to date.
         """
-        if self.has_well_data_for_day(to_day):
+        first = self._conn.execute("SELECT MIN(day) FROM well_observations").fetchone()[0]
+        if first is None or first >= to_day:
             return
-        prev_obs = self.get_well_observations_for_day(from_day)
-        with self._conn:
-            for plate_str, wells in prev_obs.items():
-                plate_idx = int(plate_str)
-                for well_id, wd in wells.items():
-                    self._conn.execute(
-                        """
-                        INSERT OR IGNORE INTO well_observations
-                            (day, plate_index, well_id, status, notes, auto_filled)
-                        VALUES (?, ?, ?, ?, '', 1)
-                        """,
-                        (to_day, plate_idx, well_id, wd["status"]),
-                    )
-            # Propagate lethal conditions — OECD TG 236: a lethal endpoint confirmed
-            # on day N remains valid on all subsequent days for that well.
-            prev_lethal = self._conn.execute(
-                "SELECT plate_index, well_id, condition FROM well_lethal_conditions WHERE day = ?",
-                (from_day,),
-            ).fetchall()
-            for row in prev_lethal:
-                plate_str = str(row["plate_index"])
-                well_status = prev_obs.get(plate_str, {}).get(row["well_id"], {}).get("status", "")
-                if well_status not in _DEAD_STATUSES:
-                    continue
-                self._conn.execute(
-                    """
-                    INSERT OR IGNORE INTO well_lethal_conditions
-                        (day, plate_index, well_id, condition)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (to_day, row["plate_index"], row["well_id"], row["condition"]),
-                )
+        self._transact(self._carry_forward, first + 1, to_day)
+
+    def _fill_day(self, day: int) -> None:
+        """
+        Bring the derived (auto_filled=1) rows of `day` in line with day - 1.
+        Missing rows are created for every assigned well; hand-entered rows are
+        left as they are. Must run inside a transaction.
+        """
+        dead = sorted(_DEAD_STATUSES)
+        marks = ",".join("?" * len(dead))
+        self._conn.execute(
+            """
+            INSERT OR IGNORE INTO well_observations
+                (day, plate_index, well_id, status, notes, auto_filled)
+            SELECT ?, w.plate_index, w.well_id, COALESCE(p.status, ?), '', 1
+            FROM (
+                SELECT plate_index, well_id FROM plate_layout
+                UNION
+                SELECT plate_index, well_id FROM well_observations WHERE day = ?
+            ) w
+            LEFT JOIN well_observations p
+                ON p.day = ? AND p.plate_index = w.plate_index AND p.well_id = w.well_id
+            """,
+            (day, STATUS_LIVE_EMBRYO, day - 1, day - 1),
+        )
+        if day <= 1:
+            return
+        self._conn.execute(
+            """
+            UPDATE well_observations
+            SET status = COALESCE(
+                (SELECT p.status FROM well_observations p
+                 WHERE p.day = ? AND p.plate_index = well_observations.plate_index
+                   AND p.well_id = well_observations.well_id), ?)
+            WHERE day = ? AND auto_filled = 1
+            """,
+            (day - 1, STATUS_LIVE_EMBRYO, day),
+        )
+        self._conn.execute(
+            """
+            DELETE FROM well_lethal_conditions
+            WHERE day = ? AND EXISTS (
+                SELECT 1 FROM well_observations o
+                WHERE o.day = well_lethal_conditions.day
+                  AND o.plate_index = well_lethal_conditions.plate_index
+                  AND o.well_id = well_lethal_conditions.well_id
+                  AND o.auto_filled = 1)
+            """,
+            (day,),
+        )
+        # OECD TG 236: a lethal endpoint confirmed on day N remains valid on all
+        # subsequent days for that well.
+        self._conn.execute(
+            f"""
+            INSERT OR IGNORE INTO well_lethal_conditions
+                (day, plate_index, well_id, condition)
+            SELECT ?, l.plate_index, l.well_id, l.condition
+            FROM well_lethal_conditions l
+            JOIN well_observations o
+                ON o.day = ? AND o.plate_index = l.plate_index
+               AND o.well_id = l.well_id AND o.auto_filled = 1
+            WHERE l.day = ? AND o.status IN ({marks})
+            """,
+            (day, day, day - 1, *dead),
+        )
+
+    def _carry_forward(self, from_day: int, through_day: int = 0) -> None:
+        """
+        Run _fill_day for every day from `from_day` on that already holds
+        observations, plus every day up to `through_day`. Ascending, so each day
+        derives from the one before it. Must run inside a transaction.
+        """
+        last = self._conn.execute("SELECT MAX(day) FROM well_observations").fetchone()[0] or 0
+        for day in range(max(from_day, 1), max(last, through_day) + 1):
+            if day <= through_day or self.has_well_data_for_day(day):
+                self._fill_day(day)
 
     def _ensure_observation_row(self, day: int, plate_index: int, well_id: str) -> None:
         """
@@ -997,6 +1045,14 @@ class ProjectManager:
         ).fetchone()
         if exists:
             return
+
+        if day > 1:
+            self.propagate_day_data(day - 1, day)
+            if self._conn.execute(
+                "SELECT 1 FROM well_observations WHERE day=? AND plate_index=? AND well_id=?",
+                (day, plate_index, well_id),
+            ).fetchone():
+                return
 
         from src.core.constants import STATUS_LIVE_EMBRYO, DEAD_STATUSES
         if day <= 1:
@@ -1088,52 +1144,7 @@ class ProjectManager:
         Also propagates lethal conditions forward for dead wells, matching the
         OECD TG 236 requirement that confirmed lethal endpoints remain valid.
         """
-        from src.core.constants import STATUS_LIVE_EMBRYO, DEAD_STATUSES
-        layouts = self.get_all_plate_layouts()
-        prev_obs = self.get_well_observations_for_day(day - 1) if day > 1 else {}
-
-        def _do():
-            for plate_str, wells in layouts.items():
-                plate_idx = int(plate_str)
-                for well_id in wells:
-                    exists = self._conn.execute(
-                        "SELECT 1 FROM well_observations WHERE day=? AND plate_index=? AND well_id=?",
-                        (day, plate_idx, well_id),
-                    ).fetchone()
-                    if exists:
-                        continue
-
-                    if day <= 1:
-                        carry_status = STATUS_LIVE_EMBRYO
-                        carry_lethal: List[str] = []
-                    else:
-                        prev_well = prev_obs.get(plate_str, {}).get(well_id, {})
-                        carry_status = prev_well.get("status", STATUS_LIVE_EMBRYO)
-                        carry_lethal = (
-                            prev_well.get("lethal_conditions", [])
-                            if carry_status in DEAD_STATUSES
-                            else []
-                        )
-
-                    self._conn.execute(
-                        """
-                        INSERT OR IGNORE INTO well_observations
-                            (day, plate_index, well_id, status, notes, auto_filled)
-                        VALUES (?, ?, ?, ?, '', 1)
-                        """,
-                        (day, plate_idx, well_id, carry_status),
-                    )
-                    for cond in carry_lethal:
-                        self._conn.execute(
-                            """
-                            INSERT OR IGNORE INTO well_lethal_conditions
-                                (day, plate_index, well_id, condition)
-                            VALUES (?, ?, ?, ?)
-                            """,
-                            (day, plate_idx, well_id, cond),
-                        )
-
-        self._transact(_do)
+        self._transact(self._carry_forward, day, day)
         log.info(f"Day {day} materialized (untouched wells filled with auto_filled=1).")
 
     def finalize_day(self, day: int) -> None:
@@ -1144,39 +1155,16 @@ class ProjectManager:
     def reopen_day(self, day: int) -> None:
         """
         Reopen `day` for editing (cascade): mark day and all later finalized days
-        incomplete. For days strictly after `day`, delete auto_filled=1 rows only
-        (user-entered rows and their associated conditions are preserved).
+        incomplete. Rows on later days are kept: derived (auto_filled=1) rows keep
+        following the day before, and hand-entered rows are preserved. Edits made
+        on the reopened day carry forward when they are saved.
         """
-        info = self.get_project_info()
-        num_days = info.get("num_days", 1)
-
         def _do():
             self._conn.execute("DELETE FROM completed_days WHERE day >= ?", (day,))
-            for later in range(day + 1, num_days + 1):
-                # Remove auto-filled observations and their orphaned conditions
-                auto_wells = self._conn.execute(
-                    """
-                    SELECT plate_index, well_id FROM well_observations
-                    WHERE day=? AND auto_filled=1
-                    """,
-                    (later,),
-                ).fetchall()
-                for row in auto_wells:
-                    self._conn.execute(
-                        "DELETE FROM well_lethal_conditions WHERE day=? AND plate_index=? AND well_id=?",
-                        (later, row["plate_index"], row["well_id"]),
-                    )
-                    self._conn.execute(
-                        "DELETE FROM well_sublethal_conditions WHERE day=? AND plate_index=? AND well_id=?",
-                        (later, row["plate_index"], row["well_id"]),
-                    )
-                self._conn.execute(
-                    "DELETE FROM well_observations WHERE day=? AND auto_filled=1", (later,)
-                )
 
         self._transact(_do)
         self._sync_to_registry()
-        log.info(f"Day {day} reopened; auto-filled rows removed for days > {day}.")
+        log.info(f"Day {day} reopened; later days keep their rows.")
 
     def get_all_well_observations_with_layout(self) -> List[Dict[str, Any]]:
         """

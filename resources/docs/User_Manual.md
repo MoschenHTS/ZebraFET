@@ -6,7 +6,7 @@ regenerate the PDF after every edit.
 
 # ZebraFET User Guide
 
-**Software version 2.2.0 — guideline: OECD Test Guideline 236 (2025 edition)**
+**Software version 2.2.2 — guideline: OECD Test Guideline 236 (2025 edition)**
 
 This guide follows a Fish Embryo Acute Toxicity (FET) test from the first
 concentration calculation to the finished report. Each section covers one stage
@@ -187,7 +187,9 @@ instance. Correct the inconsistencies it lists, then finalize.
 
 **Reopen Day for Editing** unlocks a finalized day. Because later days were
 filled from this one, reopening a day also reopens every finalized day after it;
-the confirmation names them.
+the confirmation names them. Wells you never opened keep following the day before,
+wells you scored by hand stay as you entered them, and a change you make on the
+reopened day carries into the later days.
 
 ---
 

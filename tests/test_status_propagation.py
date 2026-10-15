@@ -119,3 +119,120 @@ class TestIrreversibleStatuses:
         save(manager, 1, "A1", STATUS_LIVE_EMBRYO)
         wd = manager.get_well_data(1, 1, "A1")
         assert wd["status"] == STATUS_LIVE_EMBRYO
+
+
+def auto_flags(manager, day):
+    return {r["well_id"]: r["auto_filled"] for r in manager._conn.execute(
+        "SELECT well_id, auto_filled FROM well_observations WHERE day=?", (day,))}
+
+
+class TestCarryForwardCoverage:
+    def test_partial_day_is_completed_per_well(self, manager):
+        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
+        save(manager, 2, "A3", STATUS_LIVE_HATCHED)
+        manager.propagate_day_data(from_day=1, to_day=2)
+        assert manager.get_well_data(2, 1, "A1")["status"] == STATUS_DEAD_EMBRYO
+        assert manager.get_well_data(2, 1, "A2")["status"] == STATUS_LIVE_EMBRYO
+        assert manager.get_well_data(2, 1, "A3")["status"] == STATUS_LIVE_HATCHED
+
+    def test_photo_on_one_well_does_not_block_the_rest(self, manager):
+        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
+        manager._ensure_observation_row(2, 1, "A2")
+        manager.propagate_day_data(from_day=1, to_day=2)
+        assert manager.get_well_data(2, 1, "A1")["status"] == STATUS_DEAD_EMBRYO
+
+    def test_skipped_day_still_inherits(self, manager):
+        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
+        manager.propagate_day_data(from_day=2, to_day=3)
+        assert manager.get_well_data(3, 1, "A1")["status"] == STATUS_DEAD_EMBRYO
+
+    def test_lethal_conditions_follow_dead_wells(self, manager):
+        manager.save_well_data(1, 1, "A1", STATUS_DEAD_EMBRYO, [], ["Coagulation"], "")
+        manager.propagate_day_data(from_day=1, to_day=2)
+        assert manager.get_well_data(2, 1, "A1")["lethal_conditions"] == ["Coagulation"]
+
+
+class TestReopenKeepsLaterDays:
+    def _three_days(self, manager):
+        save(manager, 1, "A1", STATUS_LIVE_EMBRYO)
+        manager.finalize_day(1)
+        manager.propagate_day_data(from_day=1, to_day=2)
+        manager.finalize_day(2)
+        manager.propagate_day_data(from_day=2, to_day=3)
+
+    def test_reopen_keeps_carried_dead_wells_on_later_days(self, manager):
+        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
+        manager.finalize_day(1)
+        manager.propagate_day_data(from_day=1, to_day=2)
+        manager.finalize_day(2)
+        manager.reopen_day(1)
+        assert manager.get_well_data(2, 1, "A1")["status"] == STATUS_DEAD_EMBRYO
+
+    def test_edit_on_reopened_day_reaches_derived_rows_only(self, manager):
+        self._three_days(manager)
+        save(manager, 3, "A2", STATUS_LIVE_HATCHED)
+        manager.reopen_day(1)
+        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
+        save(manager, 1, "A2", STATUS_DEAD_EMBRYO)
+        assert manager.get_well_data(2, 1, "A1")["status"] == STATUS_DEAD_EMBRYO
+        assert manager.get_well_data(3, 1, "A1")["status"] == STATUS_DEAD_EMBRYO
+        assert manager.get_well_data(3, 1, "A2")["status"] == STATUS_LIVE_HATCHED
+
+    def test_hand_entered_row_seeds_the_next_day(self, manager):
+        self._three_days(manager)
+        manager.reopen_day(2)
+        save(manager, 2, "A3", STATUS_DEAD_EMBRYO)
+        assert manager.get_well_data(3, 1, "A3")["status"] == STATUS_DEAD_EMBRYO
+        assert auto_flags(manager, 3)["A3"] == 1
+
+    def test_untouched_wells_stay_alive_and_derived(self, manager):
+        self._three_days(manager)
+        manager.reopen_day(1)
+        assert manager.get_well_data(2, 1, "A2")["status"] == STATUS_LIVE_EMBRYO
+        assert auto_flags(manager, 2)["A2"] == 1
+
+    def test_finalize_does_not_touch_hand_entered_rows(self, manager):
+        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
+        manager.finalize_day(1)
+        assert auto_flags(manager, 1)["A1"] == 0
+        assert auto_flags(manager, 1)["A2"] == 1
+
+
+class TestCarryForwardEdges:
+    def test_jumping_straight_to_a_later_day_inherits_through_the_gap(self, manager):
+        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
+        manager.propagate_day_data(from_day=2, to_day=3)
+        assert manager.get_well_data(3, 1, "A1")["status"] == STATUS_DEAD_EMBRYO
+
+    def test_an_unscored_first_day_gains_no_rows(self, manager):
+        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
+        manager.propagate_day_data(from_day=1, to_day=2)
+        assert manager.get_well_data(1, 1, "A2") == {}
+        assert manager.get_well_data(2, 1, "A2")["status"] == STATUS_LIVE_EMBRYO
+
+    def test_propagation_is_idempotent(self, manager):
+        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
+        manager.propagate_day_data(from_day=1, to_day=3)
+        before = manager._conn.execute("SELECT COUNT(*) FROM well_observations").fetchone()[0]
+        manager.propagate_day_data(from_day=1, to_day=3)
+        after = manager._conn.execute("SELECT COUNT(*) FROM well_observations").fetchone()[0]
+        assert before == after
+
+    def test_a_derived_well_made_alive_again_clears_its_lethal_conditions(self, manager):
+        manager.save_well_data(1, 1, "A1", STATUS_DEAD_EMBRYO, [], ["Coagulation"], "")
+        manager.propagate_day_data(from_day=1, to_day=2)
+        manager.save_well_data(1, 1, "A1", STATUS_LIVE_EMBRYO, [], [], "")
+        assert manager.get_well_data(2, 1, "A1")["status"] == STATUS_LIVE_EMBRYO
+        assert manager.get_well_data(2, 1, "A1")["lethal_conditions"] == []
+
+
+class TestUnmappedWells:
+    def test_a_scored_well_without_a_concentration_still_carries_forward(self, manager):
+        save(manager, 1, "H12", STATUS_DEAD_EMBRYO)
+        manager.propagate_day_data(from_day=1, to_day=2)
+        assert manager.get_well_data(2, 1, "H12")["status"] == STATUS_DEAD_EMBRYO
+
+    def test_unscored_unmapped_wells_get_no_rows(self, manager):
+        save(manager, 1, "A1", STATUS_LIVE_EMBRYO)
+        manager.propagate_day_data(from_day=1, to_day=2)
+        assert manager.get_well_data(2, 1, "H12") == {}

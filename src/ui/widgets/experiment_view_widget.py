@@ -362,14 +362,13 @@ class ExperimentViewWidget(QWidget):
 
     def _propagate_data_for_day(self, day: int):
         """
-        Ensures well data for the given day exists by copying it from the previous day.
-        This only runs if data for the current day doesn't already exist.
+        Ensures every well on the given day has an observation, carrying wells
+        that were not scored from the previous day.
         """
         if day <= 1: return
 
-        if not self.manager.has_well_data_for_day(day) and self.manager.has_well_data_for_day(day - 1):
-            self.manager.propagate_day_data(from_day=day - 1, to_day=day)
-            self.refresh_view()
+        self.manager.propagate_day_data(from_day=day - 1, to_day=day)
+        self.refresh_view()
 
     def _on_day_tab_changed(self, index: int):
         """Handler for when the user switches day tabs."""

@@ -212,11 +212,6 @@ class WellEditorWidget(QWidget):
         if not self.well_id: return
         well_data = self.manager.get_well_data(self.day_index, self.plate_index, self.well_id)
 
-        # blockSignals() on a QGroupBox does not reach its children, so the
-        # setChecked() calls below emit and land in _save_changes. Writing there
-        # would rewrite the row with auto_filled=0, reclassifying a carried-forward
-        # observation as operator-entered merely because the well was opened, and
-        # reopen_day preserves auto_filled=0 rows while discarding derived ones.
         # try/finally is essential, not defensive: _loading suppresses every
         # save, so leaving it set after an exception would leave the editor
         # looking functional while silently discarding the operator's edits.
