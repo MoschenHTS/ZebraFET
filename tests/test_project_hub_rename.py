@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 import src.core.utils as utils
 from src.core.project_manager import ProjectManager
-from src.database.registry import ProjectRegistry
+from src.database.registry import ProjectRegistry, normalize_db_path
 from src.ui.pages.project_hub_page import ProjectHubPage
 from src.ui.main_window import MainWindow
 from src.ui.theme_manager import ThemeManager
@@ -24,7 +24,7 @@ def _rows():
 
 
 def _row_for(db_path: str):
-    return next((r for r in _rows() if r["db_path"] == db_path), None)
+    return next((r for r in _rows() if r["db_path"] == normalize_db_path(db_path)), None)
 
 
 @pytest.fixture
@@ -143,9 +143,38 @@ class TestProjectRegistersOnOpen:
         w.close()
 
     def test_a_never_registered_project_gets_a_row_on_load(self, window, project):
-        ProjectRegistry(utils.get_registry_db_path()).remove_project("Original")
+        ProjectRegistry(utils.get_registry_db_path()).remove_project(project.db_path)
         assert _row_for(project.db_path) is None
 
         window.on_project_loaded(project, is_new_project=False)
 
         assert _row_for(project.db_path) is not None
+
+
+class TestDeleteAfterRename:
+    def test_delete_removes_the_registry_row_of_a_renamed_project(self, hub, project, monkeypatch):
+        project.update_project_info(project_name="Renamed in Settings")
+        project_dir = project.project_dir
+        project.close()
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+
+        hub._delete_project(project_dir)
+
+        assert not os.path.exists(project_dir)
+        assert _row_for(project.db_path) is None
+
+
+class TestRenameToAnExistingName:
+    def test_a_name_another_project_already_uses_is_allowed(self, hub, project, tmp_path, monkeypatch):
+        other = ProjectManager.create_new(
+            str(tmp_path / "Taken"), {"project_name": "Taken", "num_days": 1}
+        )
+        other.update_project_info(project_name="Renamed")
+        other.close()
+        old_dir = project.project_dir
+        project.close()
+
+        hub._rename_project(old_dir, "Original")
+
+        assert os.path.isdir(os.path.join(os.path.dirname(old_dir), "Renamed"))
+        assert len([r for r in _rows() if r["project_name"] == "Renamed"]) == 2

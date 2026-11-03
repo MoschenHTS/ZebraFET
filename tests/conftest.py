@@ -72,3 +72,26 @@ def _isolated_app_data(tmp_path, monkeypatch):
 
     monkeypatch.setattr(utils, "get_registry_db_path", lambda: str(fake_base / "registry.db"))
     monkeypatch.setattr(utils, "get_projects_base_dir", lambda: str(fake_projects))
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(tmp_path, monkeypatch):
+    """Keep QSettings writes (custom conditions, hub sort) off the developer's file.
+
+    Qt is reached through sys.modules, as in _destroy_leftover_widgets: every
+    GUI test module imports it at collection, so it is loaded whenever it matters.
+    """
+    core = sys.modules.get("PySide6.QtCore")
+    if core is None:
+        yield
+        return
+    QSettings = core.QSettings
+    original = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                         "x", "y").fileName()
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                      str(tmp_path / "qsettings"))
+    import src.core.utils as utils
+    monkeypatch.setattr(utils, "_settings_migrated", True)
+    yield
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                      os.path.dirname(os.path.dirname(original)))

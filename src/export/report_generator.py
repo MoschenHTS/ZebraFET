@@ -142,7 +142,7 @@ class ReportGenerator:
     # Title Page #
     def _create_title_page(self) -> None:
         """Creates the main title page of the report."""
-        substance = self.project_data.get('substance') or '[Insert Substance Name]'
+        substance = self.project_data.get('substance') or '[Not specified]'
         title_text = f"Fish Embryo Acute Toxicity (FET) Test (OECD TG 236) Final Report: Toxicity Assessment of {substance}"
         p_title = self.document.add_paragraph()
         p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -153,7 +153,7 @@ class ReportGenerator:
         p_title.paragraph_format.space_after = Pt(24)
         p_title.paragraph_format.line_spacing = 1.0
 
-        author = self.project_data.get('main_researcher') or '[Insert Researcher Name]'
+        author = self.project_data.get('main_researcher') or '[Not specified]'
         p_author = self.document.add_paragraph(f"Principal Investigator: {author}")
         p_author.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
@@ -161,7 +161,7 @@ class ReportGenerator:
             date_str = self.project_data.get("start_date")
             report_date = datetime.fromisoformat(date_str).strftime('%B %d, %Y')
         except (ValueError, TypeError):
-            report_date = "[Insert Completion Date]"
+            report_date = "[Not specified]"
         p_date = self.document.add_paragraph(f"Date of Study Completion: {report_date}")
         p_date.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
@@ -173,7 +173,7 @@ class ReportGenerator:
 
     # Materials & Methods #
     def _create_materials_and_methods(self) -> None:
-        """Creates the comprehensive Materials and Methods section with clear subdivisions."""
+        """Creates the Materials and Methods section."""
         methods_no = self._begin_section("Materials and Methods")
         
         self.document.add_heading(f"{methods_no}.1 Test Substance", level=2)
@@ -206,13 +206,13 @@ class ReportGenerator:
         conditions = self.project_data.get("test_conditions", {})
         cond_details = {
             "Dilution Medium": conditions.get("water_type") or "[Not specified]",
-            "Temperature (°C)": conditions.get("temperature") or "[Insert temperature]",
-            "pH": conditions.get("ph") or "[Insert pH]",
-            "Total Hardness (mg/L CaCO₃)": conditions.get("hardness") or "[Insert hardness]",
-            "Conductivity (µS/cm)": conditions.get("conductivity") or "[Insert conductivity]",
-            "Dissolved Oxygen": conditions.get("dissolved_oxygen") or "[Insert DO]",
-            "Photoperiod (L:D)": conditions.get("photoperiod") or "[Insert photoperiod]",
-            "Acceptable Control Mortality (%)": conditions.get("acceptable_mortality", "[Not specified]"),
+            "Temperature (°C)": conditions.get("temperature") or "[Not specified]",
+            "pH": conditions.get("ph") or "[Not specified]",
+            "Total Hardness (mg/L CaCO₃)": conditions.get("hardness") or "[Not specified]",
+            "Conductivity (µS/cm)": conditions.get("conductivity") or "[Not specified]",
+            "Dissolved Oxygen": conditions.get("dissolved_oxygen") or "[Not specified]",
+            "Photoperiod (L:D)": conditions.get("photoperiod") or "[Not specified]",
+            "Acceptable Control Mortality (%)": conditions.get("acceptable_mortality") or "[Not specified]",
         }
         # Omitted rather than shown as unrecorded: it is optional, and a blank row
         # would invite the reader to treat its absence as a finding.
@@ -229,28 +229,64 @@ class ReportGenerator:
         conc_unit = self.project_data.get("concentration_unit", "unit")
         self.document.add_paragraph(f"{len(substrate_concs)} nominal concentrations of the test substance were used: {conc_text} {conc_unit}.")
         
+        # A solvent name in the details does not mean a solvent control group exists.
         solvent = self.project_data.get("substance_details", {}).get("solvent_used")
-        if solvent:
-             self.document.add_paragraph(f"Both a negative control (dilution water only) and a solvent control ({solvent or '[Not specified]'}) were run in parallel.")
+        group_types = {c['type'] for c in concentrations}
+        has_negative = "Control" in group_types
+        has_solvent_control = "Solvent Control" in group_types
+        if has_negative and has_solvent_control:
+            control_text = (f"Both a negative control (dilution water only) and a solvent control "
+                            f"({solvent or '[Not specified]'}) were run in parallel.")
+        elif has_negative:
+            control_text = "A negative control (dilution water only) was run in parallel."
+            if solvent:
+                control_text += f" The test substance was dissolved in {solvent}; no solvent control group was included."
+        elif has_solvent_control:
+            control_text = f"A solvent control ({solvent or '[Not specified]'}) was run in parallel."
         else:
-             self.document.add_paragraph(f"A negative control (dilution water only) was run in parallel.")
+            control_text = "No negative or solvent control group was included in the design."
+        self.document.add_paragraph(control_text)
 
         positive_controls = [c for c in concentrations if c['type'] == 'Positive Control']
         if positive_controls:
-            pc_substance = self.project_data.get("substance_details", {}).get("positive_control_substance", "[Not specified]")
-            pc_conc = positive_controls[0]['value']
+            pc_substance = (self.project_data.get("substance_details", {})
+                            .get("positive_control_substance") or "").strip() or "[Not specified]"
+            pc_values = [f"{c['value']:g}" if isinstance(c['value'], (int, float)) else str(c['value'])
+                         for c in positive_controls]
+            if len(pc_values) == 1:
+                pc_where = f"at a concentration of {pc_values[0]} {conc_unit}"
+            else:
+                pc_where = (f"at {len(pc_values)} concentrations ("
+                            + ", ".join(pc_values) + f" {conc_unit})")
             self.document.add_paragraph(
-                f"A positive control using {pc_substance} at a concentration of {pc_conc} {conc_unit} was included to validate test sensitivity."
+                f"A positive control using {pc_substance} {pc_where} was included to assess test sensitivity."
             )
 
         self.document.add_heading("Test Procedure and Exposure System", level=3)
         if concentrations:
+            # 'wells' is set per group (per replicate, or per plate when per_plate
+            # is set) and can differ between groups; every well holds one embryo.
             num_replicates = concentrations[0].get('replicates', '[N/A]')
-            embryos_per_well = concentrations[0].get('wells', 1)
             rep_word = "replicate" if num_replicates == 1 else "replicates"
-            emb_word = "embryo" if embryos_per_well == 1 else "embryos"
-            design_text = (f"The experimental design consisted of {num_replicates} {rep_word} for each treatment group. "
-                           f"Each replicate comprised {embryos_per_well} {emb_word} per well.")
+
+            def wells_phrase(c):
+                n = c.get('wells', 1)
+                return (f"{n} {'well' if n == 1 else 'wells'} "
+                        f"{'per plate' if c.get('per_plate') else 'per replicate'}")
+
+            phrases = {wells_phrase(c) for c in concentrations}
+            design_text = f"The experimental design consisted of {num_replicates} {rep_word} for each treatment group. "
+            if len(phrases) == 1:
+                design_text += f"Each group comprised {phrases.pop()}, with one embryo per well."
+            else:
+                labels = {"Control": "negative control", "Solvent Control": "solvent control",
+                          "Positive Control": "positive control"}
+                parts = [
+                    f"{labels.get(c['type'], str(c.get('value')) + ' ' + str(conc_unit))}: {wells_phrase(c)}"
+                    for c in concentrations
+                ]
+                design_text += ("The number of wells differed between groups (" + "; ".join(parts)
+                                + "); each well held one embryo.")
             self.document.add_paragraph(design_text)
 
         plate_format = self.project_data.get("plate_format", "96-well")
@@ -264,8 +300,13 @@ class ReportGenerator:
         )
 
         methodology = self.project_data.get("methodology", {})
-        test_procedure = methodology.get('test_procedure', '[Not specified]')
-        renewal_text = "Solutions were renewed every 24 hours." if "renewal" in test_procedure else "No solution renewal was performed."
+        test_procedure = methodology.get('test_procedure') or '[Not specified]'
+        if "renewal" in test_procedure:
+            renewal_text = "Solutions were renewed every 24 hours."
+        elif "flow" in test_procedure.lower():
+            renewal_text = "Test solutions were continuously replaced by flow-through."
+        else:
+            renewal_text = "No solution renewal was performed."
         p = self.document.add_paragraph()
         p.add_run("Exposure Type: ").bold = True
         p.add_run(f"The test was conducted under {test_procedure} conditions. {renewal_text}")
@@ -281,6 +322,11 @@ class ReportGenerator:
             "Lethal endpoints included coagulation of the embryo, lack of somite formation, non-detachment of the tail, and absence of heartbeat. "
             "Sub-lethal endpoints observed included hatching rate and the incidence of morphological abnormalities (e.g., pericardial edema, notochord deformities, body curvature). "
             "Morphological abnormalities are expressed as a percentage of surviving embryos, as coagulated or dead embryos cannot be scored for malformation."
+            + (
+                " Morphological findings recorded on one day were carried forward "
+                "to later days unless they were re-scored."
+                if self.project_data.get("carry_sublethal") else ""
+            )
         )
 
         self.document.add_heading(f"{methods_no}.6 Statistical Analysis and Validity Criteria", level=2)

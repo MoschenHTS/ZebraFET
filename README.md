@@ -6,7 +6,7 @@ Developed by **[Henrique Tamanini S. Moschen](https://orcid.org/0000-0002-1920-8
 
 It handles the full experimental workflow: project setup, daily well scoring, photo management, statistical analysis, OECD validity checks, and Word (.docx) report generation — all from a single interface. Test validity is assessed against every OECD TG 236 §9 criterion the recorded data supports, and each is reported only when its inputs exist.
 
-Analysis covers lethal endpoints (LC50 by logistic regression with bootstrap confidence intervals, a distribution-free trimmed Spearman-Karber LC50, the LC50 refitted at every daily timepoint, NOEC/LOEC with Holm-Bonferroni correction, Cochran-Armitage trend) and sublethal ones (per-endpoint malformation testing with false-discovery-rate control, a sublethal NOEC/LOEC, and a teratogenic index), with odds ratios and Wilson confidence intervals throughout. Results export as CSV tables as well as a Word report.
+Analysis covers lethal endpoints (LC50 by logistic regression with bootstrap confidence intervals, a distribution-free trimmed Spearman-Karber LC50, the LC50 refitted at every daily timepoint, NOEC/LOEC with Holm-Bonferroni correction, Cochran-Armitage trend) and sublethal ones (per-endpoint malformation testing with false-discovery-rate control, a sublethal NOEC/LOEC, and a teratogenic index), with odds ratios and Wilson confidence intervals throughout. Results export as an Excel workbook and CSV tables as well as a Word report.
 
 ---
 
@@ -62,7 +62,7 @@ On first launch, a setup wizard guides you through choosing a data directory. Fr
 3. Optionally add photos per well.
 4. Optionally record daily water-quality readings (temperature, dissolved oxygen, pH, conductivity).
 5. Run the analysis to compute LC50, NOEC/LOEC, sublethal endpoints, and OECD validity criteria — choosing which control the dose groups are compared against.
-6. Export a formatted Word report (choosing which sections to include), the analysis as CSV tables, or individual figures as PNG, SVG or PDF.
+6. Export a formatted Word report (choosing which sections to include), the analysis as an Excel workbook and CSV tables, or individual figures as PNG, SVG or PDF.
 
 The full User Manual is available inside the app under **Help → About → User Guide**.
 
@@ -79,6 +79,7 @@ The full User Manual is available inside the app under **Help → About → User
 | matplotlib | ≥ 3.10 |
 | Pillow | ≥ 11.2 |
 | python-docx | ≥ 1.2 |
+| openpyxl | ≥ 3.1 |
 | Markdown | ≥ 3.5 |
 
 ---
@@ -87,7 +88,7 @@ The full User Manual is available inside the app under **Help → About → User
 
 If you use ZebraFET in your research, please cite:
 
-> Moschen, H. T. S., Zimerman, J., Matos, V. F., Liberal, C. H. C., Bellozi, P. M. Q., de Bem, A. F., & Goulart, J. T. (2026). *ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)* (v2.2.2). Zenodo. https://doi.org/10.5281/zenodo.20183712
+> Moschen, H. T. S., Zimerman, J., Matos, V. F., Liberal, C. H. C., Bellozi, P. M. Q., de Bem, A. F., & Goulart, J. T. (2026). *ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)* (v2.3.0). Zenodo. https://doi.org/10.5281/zenodo.20183712
 
 Or use the metadata in [CITATION.cff](CITATION.cff) and [codemeta.json](codemeta.json). The DOI
 above is the Zenodo concept DOI and always resolves to the current release.

@@ -847,7 +847,11 @@ class ProjectManager:
             from src.database.registry import ProjectRegistry
 
             info = self.get_project_info()
-            completed_count = len(info.get("completed_days", []))
+            num_days = info.get("num_days", 4)
+            # Days beyond a shortened test length no longer count towards progress.
+            completed_count = sum(
+                1 for d in info.get("completed_days", []) if d <= num_days
+            )
             registry = ProjectRegistry(get_registry_db_path())
             try:
                 registry.upsert_project(
@@ -856,7 +860,7 @@ class ProjectManager:
                         "db_path": self.db_path,
                         "main_researcher": info.get("main_researcher", ""),
                         "substance": info.get("substance", ""),
-                        "num_days": info.get("num_days", 4),
+                        "num_days": num_days,
                         "completed_days_count": completed_count,
                         "start_date": info.get("start_date", ""),
                         "last_modified": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -877,7 +881,7 @@ class ProjectManager:
             from src.database.registry import ProjectRegistry
             registry = ProjectRegistry(get_registry_db_path())
             try:
-                registry.remove_project(self.get_project_name())
+                registry.remove_project(self.db_path)
             finally:
                 registry.close()
         except Exception as e:
@@ -892,6 +896,31 @@ class ProjectManager:
             "SELECT 1 FROM well_observations WHERE day = ? LIMIT 1", (day,)
         ).fetchone()
         return row is not None
+
+    def get_recorded_sublethal_conditions(self) -> List[str]:
+        """Every sublethal condition recorded anywhere in this project."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT condition FROM well_sublethal_conditions"
+        ).fetchall()
+        return [r["condition"] for r in rows]
+
+    def get_statuses_for_days(
+        self, first_day: int, last_day: int
+    ) -> Dict[int, Dict[tuple, str]]:
+        """Return {day: {(plate_str, well_id): status}} for days first..last.
+
+        One indexed query, for callers that compare consecutive days and have no
+        use for notes, conditions or photos.
+        """
+        rows = self._conn.execute(
+            "SELECT day, plate_index, well_id, status FROM well_observations "
+            "WHERE day BETWEEN ? AND ?",
+            (first_day, last_day),
+        ).fetchall()
+        result: Dict[int, Dict[tuple, str]] = {}
+        for r in rows:
+            result.setdefault(r["day"], {})[(str(r["plate_index"]), r["well_id"])] = r["status"]
+        return result
 
     def get_well_observations_for_day(self, day: int) -> Dict[str, Dict[str, Any]]:
         """
@@ -956,11 +985,12 @@ class ProjectManager:
             return
         self._transact(self._carry_forward, first + 1, to_day)
 
-    def _fill_day(self, day: int) -> None:
+    def _fill_day(self, day: int, carry_sublethal: bool = False) -> None:
         """
         Bring the derived (auto_filled=1) rows of `day` in line with day - 1.
         Missing rows are created for every assigned well; hand-entered rows are
-        left as they are. Must run inside a transaction.
+        left as they are. With `carry_sublethal`, the previous day's sublethal
+        findings follow into derived rows as well. Must run inside a transaction.
         """
         dead = sorted(_DEAD_STATUSES)
         marks = ",".join("?" * len(dead))
@@ -1019,6 +1049,43 @@ class ProjectManager:
             """,
             (day, day, day - 1, *dead),
         )
+        if carry_sublethal:
+            self._conn.execute(
+                """
+                DELETE FROM well_sublethal_conditions
+                WHERE day = ? AND EXISTS (
+                    SELECT 1 FROM well_observations o
+                    WHERE o.day = well_sublethal_conditions.day
+                      AND o.plate_index = well_sublethal_conditions.plate_index
+                      AND o.well_id = well_sublethal_conditions.well_id
+                      AND o.auto_filled = 1)
+                """,
+                (day,),
+            )
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO well_sublethal_conditions
+                    (day, plate_index, well_id, condition)
+                SELECT ?, s.plate_index, s.well_id, s.condition
+                FROM well_sublethal_conditions s
+                JOIN well_observations o
+                    ON o.day = ? AND o.plate_index = s.plate_index
+                   AND o.well_id = s.well_id AND o.auto_filled = 1
+                WHERE s.day = ?
+                """,
+                (day, day, day - 1),
+            )
+
+    def carries_sublethal(self) -> bool:
+        """Whether sublethal findings follow into later days' derived rows.
+
+        A per-project setting: on for projects created from 2.3.0, off for
+        earlier ones, whose later days were scored without it.
+        """
+        row = self._conn.execute(
+            "SELECT carry_sublethal FROM project WHERE id = 1"
+        ).fetchone()
+        return bool(row and row[0])
 
     def _carry_forward(self, from_day: int, through_day: int = 0) -> None:
         """
@@ -1027,9 +1094,10 @@ class ProjectManager:
         derives from the one before it. Must run inside a transaction.
         """
         last = self._conn.execute("SELECT MAX(day) FROM well_observations").fetchone()[0] or 0
+        carry_sublethal = self.carries_sublethal()
         for day in range(max(from_day, 1), max(last, through_day) + 1):
             if day <= through_day or self.has_well_data_for_day(day):
-                self._fill_day(day)
+                self._fill_day(day, carry_sublethal)
 
     def _ensure_observation_row(self, day: int, plate_index: int, well_id: str) -> None:
         """
@@ -1058,10 +1126,14 @@ class ProjectManager:
         if day <= 1:
             carry_status = STATUS_LIVE_EMBRYO
             carry_lethal: List[str] = []
+            carry_sublethal: List[str] = []
         else:
             prev = self.get_well_data(day - 1, plate_index, well_id)
             carry_status = prev.get("status", STATUS_LIVE_EMBRYO)
             carry_lethal = prev.get("lethal_conditions", []) if carry_status in DEAD_STATUSES else []
+            carry_sublethal = (
+                prev.get("sublethal_conditions", []) if self.carries_sublethal() else []
+            )
 
         with self._conn:
             self._conn.execute(
@@ -1076,6 +1148,15 @@ class ProjectManager:
                 self._conn.execute(
                     """
                     INSERT OR IGNORE INTO well_lethal_conditions
+                        (day, plate_index, well_id, condition)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (day, plate_index, well_id, cond),
+                )
+            for cond in carry_sublethal:
+                self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO well_sublethal_conditions
                         (day, plate_index, well_id, condition)
                     VALUES (?, ?, ?, ?)
                     """,
@@ -1178,18 +1259,20 @@ class ProjectManager:
                 pl.conc_id,
                 cg.type AS conc_type,
                 cg.value AS conc_value,
-                COUNT(DISTINCT wsc.rowid) AS sublethal_count,
-                GROUP_CONCAT(DISTINCT wsc.condition) AS sublethal_conditions,
-                GROUP_CONCAT(DISTINCT wlc.condition) AS lethal_conditions
+                (SELECT COUNT(*) FROM well_sublethal_conditions s
+                  WHERE s.day = wo.day AND s.plate_index = wo.plate_index
+                    AND s.well_id = wo.well_id) AS sublethal_count,
+                (SELECT GROUP_CONCAT(condition, char(31)) FROM (
+                    SELECT DISTINCT condition FROM well_sublethal_conditions s
+                    WHERE s.day = wo.day AND s.plate_index = wo.plate_index
+                      AND s.well_id = wo.well_id)) AS sublethal_conditions,
+                (SELECT GROUP_CONCAT(condition, char(31)) FROM (
+                    SELECT DISTINCT condition FROM well_lethal_conditions l
+                    WHERE l.day = wo.day AND l.plate_index = wo.plate_index
+                      AND l.well_id = wo.well_id)) AS lethal_conditions
             FROM well_observations wo
             LEFT JOIN plate_layout pl ON pl.plate_index = wo.plate_index AND pl.well_id = wo.well_id
             LEFT JOIN concentration_groups cg ON cg.id = pl.conc_id
-            LEFT JOIN well_sublethal_conditions wsc
-                ON wsc.day = wo.day AND wsc.plate_index = wo.plate_index AND wsc.well_id = wo.well_id
-            LEFT JOIN well_lethal_conditions wlc
-                ON wlc.day = wo.day AND wlc.plate_index = wo.plate_index AND wlc.well_id = wo.well_id
-            GROUP BY wo.day, wo.plate_index, wo.well_id, wo.status, wo.notes,
-                     pl.conc_id, cg.type, cg.value
             """
         ).fetchall()
         return [dict(r) for r in rows]
@@ -1209,6 +1292,7 @@ class ProjectManager:
             "num_days": info.get("num_days", 4),
             "num_plates": info.get("num_plates", 1),
             "report_notes": info.get("report_notes", ""),
+            "carry_sublethal": bool(info.get("carry_sublethal", 0)),
             "completed_days": self.get_completed_days(),
             "substance_details": self.get_substance_details(),
             "test_conditions": self.get_test_conditions(),
@@ -1242,8 +1326,8 @@ class ProjectManager:
                 INSERT INTO project
                     (id, project_name, main_researcher, substance,
                      concentration_unit, start_date, num_days, num_plates,
-                     plate_format, report_notes)
-                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     plate_format, report_notes, carry_sublethal)
+                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     project_name       = excluded.project_name,
                     main_researcher    = excluded.main_researcher,
@@ -1253,7 +1337,8 @@ class ProjectManager:
                     num_days           = excluded.num_days,
                     num_plates         = excluded.num_plates,
                     plate_format       = excluded.plate_format,
-                    report_notes       = excluded.report_notes
+                    report_notes       = excluded.report_notes,
+                    carry_sublethal    = excluded.carry_sublethal
                 """,
                 (
                     data.get("project_name", self._project_name),
@@ -1265,6 +1350,7 @@ class ProjectManager:
                     data.get("num_plates", 1),
                     data.get("plate_format", "96-well"),
                     data.get("report_notes", ""),
+                    int(data.get("carry_sublethal", 1)),
                 ),
             )
             sd = data.get("substance_details", {})

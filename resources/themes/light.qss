@@ -285,6 +285,36 @@ QFrame#ConcentrationWidget[checked="true"] {
     background-color: #cce5ff;
 }
 
+/* ── Tabs ───────────────────────────────────────────────────────────────── */
+/* Without these the tabs fall back to the native style, which marks the
+   selection under the dark palette only. Padding is kept modest so a day tab
+   reading "Day 3 (Completed)" with its check icon does not clip. */
+QTabWidget::pane {
+    border: 1px solid #dcdcdc;
+    top: -1px;
+}
+QTabBar::tab {
+    background-color: #f0f0f0;
+    color: #1e1e1e;
+    border: 1px solid #dcdcdc;
+    border-bottom: none;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    padding: 6px 12px;
+    margin-right: 2px;
+}
+QTabBar::tab:selected {
+    background-color: #cce5ff;
+    color: #005a9e;
+    border-color: #99c9ff;
+}
+QTabBar::tab:!selected:hover {
+    background-color: #dcdcdc;
+}
+QTabBar::tab:disabled {
+    color: #a0a0a0;
+}
+
 QGroupBox {
     border: 1px solid #dcdcdc;
     border-radius: 5px;

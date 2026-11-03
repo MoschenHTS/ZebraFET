@@ -80,6 +80,14 @@ def stored(manager):
     return manager.get_well_data(1, 1, "A1")
 
 
+def wait_past_notes_debounce(editor):
+    """Run the event loop until the notes timer would have fired."""
+    from PySide6.QtCore import QEventLoop, QTimer
+    loop = QEventLoop()
+    QTimer.singleShot(editor._notes_save_timer.interval() + 200, loop.quit)
+    loop.exec()
+
+
 class TestReadOnlyPerformsNoWrite:
     def test_opening_a_well_leaves_the_record_untouched(self, editor, manager):
         before = stored(manager)
@@ -202,6 +210,19 @@ class TestOpeningAWellDoesNotClaimAuthorship:
             "SELECT well_id, auto_filled FROM well_observations WHERE day=2")}
         assert after["A2"] == 1
 
+    def test_the_flag_survives_the_notes_debounce(self, editor, manager):
+        """The test above asserts before the notes timer can fire, which is how
+        this survived it: populating the notes field emitted textChanged, the
+        timer saved the row 400 ms later, and the flag was lost then."""
+        self._reopened_day_with_derived_rows(manager)
+        editor.set_active_well("A2", 1, 2)
+        wait_past_notes_debounce(editor)
+
+        row = manager._conn.execute(
+            "SELECT auto_filled FROM well_observations WHERE day=2 AND well_id='A2'"
+        ).fetchone()
+        assert row["auto_filled"] == 1
+
     def test_an_actual_edit_still_claims_authorship(self, editor, manager):
         """The suppression must not stop a real edit from being recorded."""
         self._reopened_day_with_derived_rows(manager)
@@ -213,6 +234,23 @@ class TestOpeningAWellDoesNotClaimAuthorship:
         ).fetchone()
         assert row["auto_filled"] == 0
         assert manager.get_well_data(2, 1, "A2")["status"] == STATUS_DEAD_EMBRYO
+
+
+class TestPendingNoteIsKeptOnWellChange:
+    """A note still waiting on the debounce belongs to the well it was typed in.
+
+    Moving to another well inside the debounce window reloaded the panel before
+    the timer fired, so the note was overwritten on screen and never written.
+    """
+
+    def test_note_is_saved_to_the_well_it_was_typed_in(self, editor, manager):
+        editor.set_active_well("A2", 1, 2)
+        editor.notes_edit.setPlainText("pericardial oedema, mild")
+        editor.set_active_well("A1", 1, 2)
+        wait_past_notes_debounce(editor)
+
+        assert manager.get_well_data(2, 1, "A2")["notes"] == "pericardial oedema, mild"
+        assert manager.get_well_data(2, 1, "A1").get("notes", "") == ""
 
 
 class TestLoadingFlagIsAlwaysCleared:

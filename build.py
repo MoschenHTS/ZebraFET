@@ -113,7 +113,7 @@ def main():
     for dep in deps:
         check_dependency(dep)
 
-    # Run the robust build process
+    # Run the PyInstaller build
     run_pyinstaller()
 
 if __name__ == "__main__":

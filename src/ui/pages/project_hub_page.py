@@ -10,15 +10,53 @@ import sys
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QPushButton, QLabel,
                              QHBoxLayout, QMessageBox, QScrollArea, QGridLayout,
                              QMenu, QSizePolicy, QFrame, QFileDialog, QGraphicsBlurEffect,
-                             QApplication, QInputDialog)
-from PySide6.QtCore import Qt, Signal, QObject, QThread
+                             QApplication, QInputDialog, QLineEdit, QComboBox,
+                             QGraphicsOpacityEffect)
+from PySide6.QtCore import Qt, Signal, QObject, QThread, QTimer
 from PySide6.QtGui import QFont, QPixmap, QDragEnterEvent, QDropEvent, QResizeEvent
 
-from src.core.utils import resource_path
+from src.core.utils import resource_path, app_settings
 from src.database.registry import ProjectRegistry
 from src.ui.typography import scaled_pt
 
 log = logging.getLogger(__name__)
+
+#: Sort orders offered on the hub, as (stored key, label). The first is the default.
+SORT_OPTIONS = (
+    ("modified", "Last modified"),
+    ("name", "Name"),
+    ("start", "Start date"),
+    ("progress", "Progress"),
+)
+SORT_SETTING_KEY = "hub/sort"
+SEARCH_DEBOUNCE_MS = 150
+
+
+def _progress(row: dict) -> float:
+    days = row.get("num_days") or 0
+    return (row.get("completed_days_count") or 0) / days if days else 0.0
+
+
+def sort_projects(rows: list, key: str) -> list:
+    """Order registry rows for display; ties keep the registry's own order."""
+    if key == "name":
+        return sorted(rows, key=lambda r: (r.get("project_name") or "").casefold())
+    if key == "start":
+        # ISO dates compare as text; a project with no start date goes last.
+        return sorted(rows, key=lambda r: r.get("start_date") or "", reverse=True)
+    if key == "progress":
+        return sorted(rows, key=_progress, reverse=True)
+    return sorted(rows, key=lambda r: r.get("last_modified") or "", reverse=True)
+
+
+def matches_search(row: dict, needle: str) -> bool:
+    """Case-insensitive substring match over name, researcher and substance."""
+    if not needle:
+        return True
+    return any(
+        needle in (row.get(field) or "").casefold()
+        for field in ("project_name", "main_researcher", "substance")
+    )
 
 
 class ClickableCard(QFrame):
@@ -94,6 +132,7 @@ class ProjectCard(QFrame):
 
     def __init__(self, registry_row: dict, parent=None):
         super().__init__(parent)
+        self.db_path = registry_row["db_path"]
         self.project_dir_path = os.path.dirname(registry_row["db_path"])
         self.project_name = registry_row["project_name"]
         self.setObjectName("Card")
@@ -168,6 +207,67 @@ class ProjectCard(QFrame):
             self.delete_requested.emit(self.project_dir_path)
 
 
+class MissingProjectCard(QFrame):
+    """Stands in for a registered project whose folder can no longer be found.
+
+    Skipping such a project hid it while leaving its registry row behind, with
+    nothing in the interface to repair either. The card is greyed, says why, and
+    offers to find the folder again or to drop the entry.
+    """
+    locate_requested = Signal(str)   # db_path
+    remove_requested = Signal(str)   # db_path
+
+    def __init__(self, registry_row: dict, parent=None):
+        super().__init__(parent)
+        self.db_path = registry_row["db_path"]
+        self.project_name = registry_row["project_name"]
+        self.setObjectName("Card")
+        self.setMinimumSize(250, 130)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setToolTip(f"Last known location:\n{os.path.dirname(self.db_path)}")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(5)
+
+        name_label = QLabel(self.project_name)
+        font_name = self.font(); font_name.setPointSizeF(scaled_pt(16)); font_name.setBold(True)
+        name_label.setFont(font_name)
+        name_label.setWordWrap(True)
+
+        self.status_label = QLabel("Folder not found")
+        font_info = self.font(); font_info.setPointSizeF(scaled_pt(10)); font_info.setItalic(True)
+        self.status_label.setFont(font_info)
+
+        hint = QLabel("Click to locate it, or right-click to remove it from the list.")
+        hint.setFont(font_info)
+        hint.setWordWrap(True)
+
+        layout.addWidget(name_label)
+        layout.addWidget(self.status_label)
+        layout.addWidget(hint)
+        layout.addStretch()
+
+        effect = QGraphicsOpacityEffect(self)
+        effect.setOpacity(0.55)
+        self.setGraphicsEffect(effect)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.locate_requested.emit(self.db_path)
+        super().mousePressEvent(event)
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        locate_action = menu.addAction("Locate Folder...")
+        remove_action = menu.addAction("Remove from List")
+        action = menu.exec(self.mapToGlobal(event.pos()))
+        if action == locate_action:
+            self.locate_requested.emit(self.db_path)
+        elif action == remove_action:
+            self.remove_requested.emit(self.db_path)
+
+
 class ProjectHubPage(QWidget):
     """ A page for creating, selecting, and managing projects using a grid of cards. """
     project_path_selected = Signal(str)
@@ -179,12 +279,19 @@ class ProjectHubPage(QWidget):
         from src.core.utils import get_registry_db_path
         self._registry = ProjectRegistry(get_registry_db_path())
         self._stretch_row: int = -1
+        self._filter_text = ""
+        self._sort_key = self._stored_sort_key()
         self._init_ui()
         self.populate_project_grid()
 
     def closeEvent(self, event):
         self._registry.close()
         super().closeEvent(event)
+
+    @staticmethod
+    def _stored_sort_key() -> str:
+        key = app_settings().value(SORT_SETTING_KEY, SORT_OPTIONS[0][0])
+        return key if key in dict(SORT_OPTIONS) else SORT_OPTIONS[0][0]
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -196,6 +303,32 @@ class ProjectHubPage(QWidget):
         title.setFont(font_title)
         title.setAlignment(Qt.AlignCenter)
         main_layout.addWidget(title)
+
+        toolbar = QHBoxLayout()
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Search by name, researcher or substance...")
+        self.search_input.setClearButtonEnabled(True)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(SEARCH_DEBOUNCE_MS)
+        self._search_timer.timeout.connect(self._commit_search)
+        self.search_input.textChanged.connect(lambda _text: self._search_timer.start())
+
+        self.sort_combo = QComboBox()
+        for key, label in SORT_OPTIONS:
+            self.sort_combo.addItem(label, key)
+        self.sort_combo.setCurrentIndex(self.sort_combo.findData(self._sort_key))
+        self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
+
+        toolbar.addWidget(self.search_input, 1)
+        toolbar.addWidget(QLabel("Sort by:"))
+        toolbar.addWidget(self.sort_combo)
+        main_layout.addLayout(toolbar)
+
+        self.no_match_label = QLabel("No projects match your search.")
+        self.no_match_label.setAlignment(Qt.AlignCenter)
+        self.no_match_label.setVisible(False)
+        main_layout.addWidget(self.no_match_label)
 
         container_widget = QWidget()
         container_layout = QVBoxLayout(container_widget)
@@ -313,27 +446,99 @@ class ProjectHubPage(QWidget):
         self.project_grid_layout.addWidget(browse_card, 0, 1)
         self.project_grid_layout.addWidget(import_card, 0, 2)
 
-        row, col = 0, 3
-        for registry_row in self._registry.list_projects():
-            project_dir = os.path.dirname(registry_row["db_path"])
-            if not os.path.isdir(project_dir):
-                log.warning(f"Project directory missing: {project_dir}. Skipping.")
-                continue
+        projects = [
+            r for r in self._registry.list_projects()
+            if matches_search(r, self._filter_text)
+        ]
+        self.no_match_label.setVisible(bool(self._filter_text) and not projects)
 
+        row, col = 0, 3
+        for registry_row in sort_projects(projects, self._sort_key):
             if col >= columns:
                 col = 0; row += 1
 
-            card = ProjectCard(registry_row)
-            card.clicked.connect(self.project_path_selected.emit)
-            card.open_folder_requested.connect(self._open_project_folder)
-            card.rename_requested.connect(self._rename_project)
-            card.export_requested.connect(self._export_project)
-            card.delete_requested.connect(self._delete_project)
+            project_dir = os.path.dirname(registry_row["db_path"])
+            if not os.path.isdir(project_dir):
+                card = MissingProjectCard(registry_row)
+                card.locate_requested.connect(self.locate_project)
+                card.remove_requested.connect(self.remove_from_list)
+            else:
+                card = ProjectCard(registry_row)
+                card.clicked.connect(self.project_path_selected.emit)
+                card.open_folder_requested.connect(self._open_project_folder)
+                card.rename_requested.connect(self._rename_project)
+                card.export_requested.connect(self._export_project)
+                card.delete_requested.connect(self._delete_project)
             self.project_grid_layout.addWidget(card, row, col)
             col += 1
 
         self._stretch_row = row + 1
         self.project_grid_layout.setRowStretch(self._stretch_row, 1)
+
+    def project_cards(self) -> list:
+        """The project cards currently shown, in grid order."""
+        cards = []
+        for i in range(self.project_grid_layout.count()):
+            widget = self.project_grid_layout.itemAt(i).widget()
+            if isinstance(widget, (ProjectCard, MissingProjectCard)):
+                cards.append(widget)
+        return cards
+
+    def _commit_search(self) -> None:
+        text = self.search_input.text().strip().casefold()
+        if text != self._filter_text:
+            self._filter_text = text
+            self.populate_project_grid()
+
+    def _on_sort_changed(self, _index: int) -> None:
+        self._sort_key = self.sort_combo.currentData() or SORT_OPTIONS[0][0]
+        app_settings().setValue(SORT_SETTING_KEY, self._sort_key)
+        self.populate_project_grid()
+
+    # ------------------------------------------------------------------
+    # Missing projects
+    # ------------------------------------------------------------------
+
+    def locate_project(self, db_path: str) -> bool:
+        """Point a registered project at its folder's new location.
+
+        The folder is validated by the rule the loader enforces: it must hold a
+        database named after itself. Returns True when the registry was updated.
+        """
+        old_dir = os.path.dirname(db_path)
+        start = os.path.dirname(old_dir) if os.path.isdir(os.path.dirname(old_dir)) \
+            else os.path.expanduser("~")
+        folder = QFileDialog.getExistingDirectory(
+            self, "Locate the project folder", start
+        )
+        if not folder:
+            return False
+        folder = os.path.normpath(folder)
+        new_db = os.path.join(folder, f"{os.path.basename(folder)}.db")
+        if not os.path.isfile(new_db):
+            QMessageBox.warning(
+                self, "Not a Project Folder",
+                f"This folder has no '{os.path.basename(new_db)}'. A project's "
+                "database must be named after its folder."
+            )
+            return False
+        self._registry.relink(db_path, new_db)
+        self.populate_project_grid()
+        return True
+
+    def remove_from_list(self, db_path: str) -> None:
+        """Drop a registry row; the project's files, if any, are not touched."""
+        name = os.path.splitext(os.path.basename(db_path))[0]
+        reply = QMessageBox.question(
+            self, "Remove from List",
+            f"Remove '{name}' from the project list?\n\n"
+            "No files are deleted; the project can be added again with Browse for Project.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if reply != QMessageBox.Yes:
+            return
+        self._registry.remove_project(db_path)
+        self.populate_project_grid()
 
     def set_ui_enabled(self, enabled: bool):
         self.scroll_area.setEnabled(enabled)
@@ -409,11 +614,11 @@ class ProjectHubPage(QWidget):
         if not output_path:
             return
 
+        manager = None
         try:
             from src.core.project_manager import ProjectManager
             manager = ProjectManager(project_dir_path)
             project_exporter.export_project(manager, output_path)
-            manager.close()
             QMessageBox.information(
                 self, "Export Successful",
                 f"Project '{project_name}' exported to:\n{output_path}"
@@ -421,6 +626,9 @@ class ProjectHubPage(QWidget):
         except Exception as e:
             log.error(f"Export failed for '{project_name}': {e}", exc_info=True)
             QMessageBox.critical(self, "Export Failed", f"Could not export project:\n{e}")
+        finally:
+            if manager is not None:
+                manager.close()
 
     def _open_project_folder(self, path: str):
         if not os.path.isdir(path):
@@ -450,7 +658,8 @@ class ProjectHubPage(QWidget):
             return
 
         try:
-            self._registry.remove_project(project_name)
+            self._registry.remove_project(
+                os.path.join(project_dir_path, f"{project_name}.db"))
             shutil.rmtree(project_dir_path)
             log.info(f"Deleted project '{project_name}' at: {project_dir_path}")
             self.populate_project_grid()
@@ -483,14 +692,6 @@ class ProjectHubPage(QWidget):
             )
             return
 
-        existing_names = {row["project_name"] for row in self._registry.list_projects()}
-        if sanitized in existing_names:
-            QMessageBox.warning(
-                self, "Name Already Used",
-                f"A project named '{sanitized}' is already registered."
-            )
-            return
-
         try:
             os.rename(project_dir_path, new_dir_path)
         except OSError as e:
@@ -518,7 +719,8 @@ class ProjectHubPage(QWidget):
             new_manager = ProjectManager(new_dir_path)
             new_manager.update_project_info(project_name=sanitized)
             new_manager.close()
-            self._registry.remove_project(current_name)
+            self._registry.remove_project(
+                os.path.join(project_dir_path, f"{old_folder_name}.db"))
         except Exception as e:
             log.error(f"Failed to update registry after renaming '{project_dir_path}': {e}", exc_info=True)
             QMessageBox.critical(

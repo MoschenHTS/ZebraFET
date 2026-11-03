@@ -320,7 +320,25 @@ class ProjectSettingsDialog(QDialog):
         Gathers data, saves it to the ProjectManager, and closes the dialog.
         """
         current_data = self._gather_ui_data()
+        if not current_data["project_name"].strip():
+            QMessageBox.warning(self, "Project Name Required",
+                                "Please enter a project name.")
+            return
+        current_data["project_name"] = current_data["project_name"].strip()
         is_critical_change = current_data["num_days"] != self.data_snapshot["num_days"]
+
+        cut_off = [d for d in self.manager.get_completed_days()
+                   if d > current_data["num_days"]]
+        if cut_off:
+            days = ", ".join(str(d) for d in cut_off)
+            reply = QMessageBox.question(
+                self, "Finalized Days Outside the Test",
+                f"Day(s) {days} are finalized but fall outside the new test length "
+                f"of {current_data['num_days']} days. Their data is kept, but they will "
+                "no longer count towards progress.\n\nContinue?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if reply == QMessageBox.No:
+                return
 
         if is_critical_change:
             reply = QMessageBox.question(self, "Confirm Critical Changes",

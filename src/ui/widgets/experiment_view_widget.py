@@ -1,4 +1,5 @@
 # experiment_view_widget.py
+import logging
 from typing import List, Dict
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QTabWidget, QVBoxLayout,
                              QLabel, QPushButton, QDialog, QTextEdit, QMessageBox,
@@ -14,6 +15,8 @@ from src.core.constants import (
     STATUS_LIVE_EMBRYO, STATUS_DEAD_EMBRYO, STATUS_LIVE_HATCHED,
     STATUS_DEAD_HATCHED, STATUS_ABSENT, LIVE_STATUSES, IRREVERSIBLE_STATUSES,
 )
+
+log = logging.getLogger(__name__)
 
 class ExperimentViewWidget(QWidget):
     """
@@ -139,6 +142,7 @@ class ExperimentViewWidget(QWidget):
 
         info.update({"finalize_btn": finalize_btn, "widget": day_content, "built": True})
         self._update_day_tab_ui(day_idx, is_complete=self._is_day_complete(day_idx))
+        self._refresh_inconsistency_flags(day_idx)
 
     def _update_day_tab_ui(self, day_idx: int, is_complete: bool):
         """Updates the UI of a day tab to reflect its completion status."""
@@ -254,6 +258,8 @@ class ExperimentViewWidget(QWidget):
         plate_widget = self.plate_widgets.get((day_index, plate_index))
         if plate_widget:
             plate_widget.update_well_status(well_id, new_status)
+        # Later days are included: a save carries forward into them.
+        self._refresh_inconsistency_flags(day_index)
 
     def _select_first_well(self):
         """ Selects the first well (A1) of the current plate on the current day. """
@@ -338,6 +344,7 @@ class ExperimentViewWidget(QWidget):
         plate_widget = self.plate_widgets.get((day, plate))
         if plate_widget is not None:
             plate_widget.refresh_well(well_id)
+        self._refresh_inconsistency_flags(day)
         if (self.well_editor.well_id == well_id
                 and self.well_editor.plate_index == plate
                 and self.well_editor.day_index == day):
@@ -347,6 +354,7 @@ class ExperimentViewWidget(QWidget):
         """ Public method to refresh all plates when layout or data changes. """
         for plate_widget in self.plate_widgets.values():
             plate_widget.reload_layout_from_manager()
+        self._refresh_inconsistency_flags()
 
     def _is_day_complete(self, day: int) -> bool:
         """Checks if a given day is marked as complete."""
@@ -519,30 +527,44 @@ class ExperimentViewWidget(QWidget):
                 )
 
     def _check_inconsistencies(self, day: int) -> List[str]:
-        """
-        Checks for logical inconsistencies between the current day and the previous one.
-        """
-        if day == 1: return []
-        inconsistencies = []
-        prev_day_data = self.manager.get_well_observations_for_day(day - 1)
-        curr_day_data = self.manager.get_well_observations_for_day(day)
-        
-        for plate_idx, wells in curr_day_data.items():
-            for well_id, data in wells.items():
-                prev_data = prev_day_data.get(plate_idx, {}).get(well_id)
-                if not prev_data: continue
+        """Messages for wells whose status on *day* contradicts the previous day."""
+        if day == 1:
+            return []
+        statuses = self.manager.get_statuses_for_days(day - 1, day)
+        found = self._find_inconsistencies(statuses.get(day - 1, {}), statuses.get(day, {}))
+        return list(found.values())
 
-                prev_status = prev_data.get("status")
-                curr_status = data.get("status")
+    @staticmethod
+    def _find_inconsistencies(prev_statuses: Dict, curr_statuses: Dict) -> Dict:
+        """{(plate, well): message} for wells that were dead and are now alive."""
+        found = {}
+        for key, curr in curr_statuses.items():
+            if prev_statuses.get(key) in IRREVERSIBLE_STATUSES and curr in LIVE_STATUSES:
+                plate_idx, well_id = key
+                found[key] = (f"Well {well_id} (Plate {plate_idx}): "
+                              "Inconsistent state (dead embryo cannot be alive).")
+        return found
 
-                is_prev_dead = prev_status in IRREVERSIBLE_STATUSES
-                is_curr_alive = curr_status in LIVE_STATUSES
-                
-                if is_prev_dead and is_curr_alive:
-                    msg = f"Well {well_id} (Plate {plate_idx}): Inconsistent state (dead embryo cannot be alive)."
-                    inconsistencies.append(msg)
-                    plate_widget = self.plate_widgets.get((day, int(plate_idx)))
-                    if plate_widget:
-                        well_widget = plate_widget.well_widgets.get(well_id)
-                        if well_widget: well_widget.set_inconsistent(True, msg)
-        return inconsistencies
+    def _refresh_inconsistency_flags(self, from_day: int = 1) -> None:
+        """Set or clear the alert on every well of the built days from *from_day*.
+
+        Both directions are needed: an edit on one day can fix a contradiction on
+        the next, and reopening and correcting an earlier day clears flags that
+        were raised against it.
+        """
+        built = [d for d, info in self.day_widgets.items() if info["built"]]
+        first = max(2, from_day)
+        days = [d for d in built if d >= first]
+        if not days:
+            return
+        statuses = self.manager.get_statuses_for_days(first - 1, max(days))
+        for day in days:
+            found = self._find_inconsistencies(
+                statuses.get(day - 1, {}), statuses.get(day, {}))
+            for plate_idx in range(1, self._num_plates + 1):
+                plate_widget = self.plate_widgets.get((day, plate_idx))
+                if plate_widget is None:
+                    continue
+                for well_id, well_widget in plate_widget.well_widgets.items():
+                    msg = found.get((str(plate_idx), well_id))
+                    well_widget.set_inconsistent(msg is not None, msg or "")

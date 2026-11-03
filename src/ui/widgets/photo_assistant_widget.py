@@ -99,14 +99,10 @@ class DayDocumentationWidget(QWidget):
 
         self.gallery_scroll_area = QScrollArea()
         self.gallery_scroll_area.setWidgetResizable(True)
-        # Content is always a single row of fixed-size (150 px) thumbnails —
-        # that row height never varies with how many photos are attached, so
-        # a fixed height (not a cap) is the correct sizing here. A maximum
-        # alone left this box at the mercy of the wells ↔ gallery space
-        # negotiation above: with the wells table stretch=1 and unbounded, the
-        # layout squeezed the gallery down to a fraction of its needed height
-        # rather than granting it the maximum. The thumbnails no longer carry a
-        # button underneath, so this is 30 px lower than it was.
+        # Content is always a single row of fixed-size (150 px) thumbnails, so
+        # its height never varies with the photo count and a fixed height (not a
+        # cap) is the right sizing. A maximum alone lets the layout squeeze the
+        # gallery, because the wells table above has stretch=1 and is unbounded.
         self.gallery_scroll_area.setFixedHeight(190)
         self.gallery_widget = QWidget()
         self.gallery_layout = QHBoxLayout(self.gallery_widget)
@@ -370,9 +366,7 @@ class DayDocumentationWidget(QWidget):
     def _rebuild_wells_list(self, wells):
         """Fill the candidate-well table, one row per well.
 
-        The photo count is the progress signal the old row list never gave: the
-        operator could not tell a documented well from an undocumented one
-        without selecting it.
+        The photo count shows which wells are already documented.
         """
         self._wells = list(wells)
         self.wells_table.clearSelection()

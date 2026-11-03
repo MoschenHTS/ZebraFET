@@ -17,7 +17,7 @@ from src.core.constants import DEFAULT_SPECIES
 
 class ProjectCreationPage(QWidget):
     """
-    A comprehensive page for creating a new scientific project from scratch.
+    A page for creating a new project from scratch.
     It combines metadata entry, concentration planning, serial dilution
     calculation, and requirement analysis into a single, unified interface.
     """
@@ -243,9 +243,8 @@ class ProjectCreationPage(QWidget):
     def _create_organisms_panel(self) -> QFrame:
         """Creates the collapsible panel for the test organisms.
 
-        Without this the species was fixed at creation and a project quietly
-        defaulted to Danio rerio, leaving the operator to discover Project
-        Settings before the report named the right animal.
+        The species is chosen here so the report names the right animal from
+        the start, instead of defaulting to Danio rerio.
         """
         panel = QFrame()
         layout = QGridLayout(panel)

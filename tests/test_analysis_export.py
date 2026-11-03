@@ -11,7 +11,7 @@ import os
 import pandas as pd
 import pytest
 
-from src.export.analysis_export import export_analysis
+from src.export.analysis_export import export_analysis, raw_data_table, write_raw_data
 
 PROJECT = {"concentration_unit": "mg/L"}
 
@@ -89,7 +89,8 @@ class TestWhatGetsWritten:
     def test_core_tables_are_produced(self, tmp_path, results):
         written = export_analysis(results, PROJECT, str(tmp_path / "out"))
         assert set(written) == {
-            "summary.csv", "endpoints.csv", "sublethal_tests.csv", "effect_sizes.csv"
+            "summary.csv", "endpoints.csv", "sublethal_tests.csv", "effect_sizes.csv",
+            "FET_Analysis_project.xlsx",
         }
 
     def test_timeseries_appears_only_once_computed(self, tmp_path, results, with_series):
@@ -99,7 +100,7 @@ class TestWhatGetsWritten:
     def test_empty_tables_are_not_written(self, tmp_path):
         """A folder of empty files would misrepresent what was computed."""
         written = export_analysis({"summary_df": pd.DataFrame()}, PROJECT, str(tmp_path / "out"))
-        assert written == ["endpoints.csv"]
+        assert written == ["endpoints.csv", "FET_Analysis_project.xlsx"]
 
     def test_directory_is_created(self, tmp_path, results):
         out = tmp_path / "nested" / "run"
@@ -211,3 +212,86 @@ class TestTimeSeriesTable:
         assert pd.isna(df.loc[96, "lc50"])
         assert df.loc[96, "status"] == "not estimable"
         assert df.loc[96, "note"] == "Curve fitting failed."
+
+
+class TestWorkbook:
+    """Excel in a comma-decimal locale reads a comma-delimited CSV as one column;
+    the workbook carries the same tables without depending on the locale."""
+
+    def _workbook(self, tmp_path, results, project=None):
+        out = tmp_path / "out"
+        written = export_analysis(results, project or {**PROJECT, "project_name": "Zn run"}, str(out))
+        name = next(w for w in written if w.endswith(".xlsx"))
+        return out / name, written
+
+    def test_named_after_the_project(self, tmp_path, results):
+        path, written = self._workbook(tmp_path, results)
+        assert path.name == "FET_Analysis_Zn run.xlsx"
+        assert path.name in written
+
+    def test_unsafe_characters_in_the_project_name_are_replaced(self, tmp_path, results):
+        path, _ = self._workbook(tmp_path, results, {**PROJECT, "project_name": 'a/b:c'})
+        assert path.name == "FET_Analysis_a_b_c.xlsx"
+
+    def test_one_sheet_per_table(self, tmp_path, results, with_series):
+        path, _ = self._workbook(tmp_path, with_series)
+        sheets = pd.ExcelFile(path).sheet_names
+        assert sheets == ["summary", "endpoints", "sublethal_tests", "effect_sizes",
+                          "lc50_timeseries"]
+        assert all(len(name) <= 31 for name in sheets)
+
+    def test_empty_tables_get_no_sheet(self, tmp_path, results):
+        results["summary_df"] = results["summary_df"][
+            results["summary_df"]["conc_type"] == "Substrate"
+        ]
+        path, _ = self._workbook(tmp_path, results)
+        assert "effect_sizes" not in pd.ExcelFile(path).sheet_names
+
+    def test_numbers_stay_numbers(self, tmp_path, results):
+        path, _ = self._workbook(tmp_path, results)
+        summary = pd.read_excel(path, sheet_name="summary")
+        assert pd.api.types.is_numeric_dtype(summary["mortality_pct"])
+        assert pd.api.types.is_numeric_dtype(summary["concentration"])
+        assert summary.set_index("group_id").loc["c2", "mortality_pct"] == pytest.approx(60.0)
+
+    def test_the_sheets_match_the_csvs(self, tmp_path, results):
+        path, _ = self._workbook(tmp_path, results)
+        from_csv = _read(tmp_path / "out", "effect_sizes.csv")
+        from_xlsx = pd.read_excel(path, sheet_name="effect_sizes")
+        pd.testing.assert_frame_equal(from_csv, from_xlsx, check_dtype=False)
+
+    def test_the_endpoints_sheet_alone_still_makes_a_workbook(self, tmp_path):
+        written = export_analysis({}, {"concentration_unit": "mg/L"}, str(tmp_path / "out"))
+        assert [w for w in written if w.endswith(".xlsx")] == ["FET_Analysis_project.xlsx"]
+
+
+class TestRawData:
+    @pytest.fixture
+    def frame(self):
+        return pd.DataFrame({
+            "day": [1, 1], "well": ["A1", "A2"], "conc_value": [0.5, 1.25],
+            "sublethal": [["Yolk sac oedema", "Tail malformation"], []],
+        })
+
+    def test_list_columns_are_joined(self, frame):
+        table = raw_data_table(frame)
+        assert table["sublethal"].tolist() == ["Yolk sac oedema; Tail malformation", ""]
+
+    def test_the_input_frame_is_not_modified(self, frame):
+        raw_data_table(frame)
+        assert isinstance(frame["sublethal"].iloc[0], list)
+
+    def test_csv_carries_a_bom_and_readable_conditions(self, tmp_path, frame):
+        path = tmp_path / "raw.csv"
+        write_raw_data(frame, str(path))
+        assert path.read_bytes().startswith(b"\xef\xbb\xbf")
+        text = path.read_text(encoding="utf-8-sig")
+        assert "[" not in text and "'" not in text
+        assert "Yolk sac oedema; Tail malformation" in text
+
+    def test_workbook_by_extension(self, tmp_path, frame):
+        path = tmp_path / "raw.xlsx"
+        write_raw_data(frame, str(path))
+        back = pd.read_excel(path)
+        assert back["conc_value"].tolist() == [0.5, 1.25]
+        assert back["sublethal"].iloc[0] == "Yolk sac oedema; Tail malformation"

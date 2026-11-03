@@ -34,6 +34,12 @@ import pandas as pd
 from scipy.optimize import curve_fit, OptimizeWarning
 from scipy.stats import fisher_exact, norm
 
+from src.core.constants import (  # noqa: F401  (re-exported for existing importers)
+    CONTROL_MODE_POOLED, CONTROL_MODE_NEGATIVE, CONTROL_MODE_SOLVENT, CONTROL_MODES,
+    NOEC_CORRECTION_HOLM, NOEC_CORRECTION_BONFERRONI, NOEC_CORRECTIONS,
+    NOEC_CORRECTION_LABELS, NOEC_CORRECTION_SHORT_LABELS,
+)
+
 log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -45,16 +51,6 @@ log = logging.getLogger(__name__)
 
 _CONTROL_TYPES = ["Control", "Solvent Control"]
 
-#: Reference-control selections offered to the user. The negative (dilution
-#: water) control and the solvent control are separate groups whose mortality
-#: may differ, so which of them dose groups are compared against is a scientific
-#: choice rather than an implementation detail. ZebraFET never makes that choice
-#: automatically: it reports the Control-vs-Solvent-Control comparison and lets
-#: the operator select, so the decision is explicit and recorded.
-CONTROL_MODE_POOLED = "pooled"
-CONTROL_MODE_NEGATIVE = "control"
-CONTROL_MODE_SOLVENT = "solvent"
-CONTROL_MODES = (CONTROL_MODE_POOLED, CONTROL_MODE_NEGATIVE, CONTROL_MODE_SOLVENT)
 
 #: conc_type values selected by each mode.
 _CONTROL_MODE_TYPES = {
@@ -1250,23 +1246,6 @@ def impute_absent_as_majority(
     return df
 
 
-NOEC_CORRECTION_HOLM = "holm"
-NOEC_CORRECTION_BONFERRONI = "bonferroni"
-NOEC_CORRECTIONS = (NOEC_CORRECTION_HOLM, NOEC_CORRECTION_BONFERRONI)
-
-#: Human-readable names, used wherever the record has to stand on its own —
-#: the Word report and the exported CSV tables.
-NOEC_CORRECTION_LABELS = {
-    NOEC_CORRECTION_HOLM: "Holm-Bonferroni",
-    NOEC_CORRECTION_BONFERRONI: "Bonferroni",
-}
-
-#: Names for the interface, where the surrounding controls supply the context
-#: and the full name is too wide for the dropdown. Both name the same methods.
-NOEC_CORRECTION_SHORT_LABELS = {
-    NOEC_CORRECTION_HOLM: "Holm",
-    NOEC_CORRECTION_BONFERRONI: "Bonferroni",
-}
 
 
 def calculate_noec_loec_with_correction(

@@ -26,7 +26,8 @@ PROJECT_DB_SCHEMA: list[str] = [
         num_days           INTEGER NOT NULL DEFAULT 4,
         num_plates         INTEGER NOT NULL DEFAULT 1,
         plate_format       TEXT NOT NULL DEFAULT '96-well',
-        report_notes       TEXT NOT NULL DEFAULT ''
+        report_notes       TEXT NOT NULL DEFAULT '',
+        carry_sublethal    INTEGER NOT NULL DEFAULT 0
     )
     """,
     """
@@ -183,8 +184,8 @@ PROJECT_DB_SCHEMA: list[str] = [
 REGISTRY_DB_SCHEMA: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS projects (
-        project_name         TEXT PRIMARY KEY,
-        db_path              TEXT NOT NULL UNIQUE,
+        db_path              TEXT PRIMARY KEY,
+        project_name         TEXT NOT NULL,
         main_researcher      TEXT NOT NULL DEFAULT '',
         substance            TEXT NOT NULL DEFAULT '',
         num_days             INTEGER NOT NULL DEFAULT 4,
@@ -195,7 +196,7 @@ REGISTRY_DB_SCHEMA: list[str] = [
     """,
 ]
 
-CURRENT_SCHEMA_VERSION = 13
+CURRENT_SCHEMA_VERSION = 14
 
 
 def initialize_project_db(conn) -> None:

@@ -17,18 +17,15 @@ from PySide6.QtGui import (QIcon, QFont, QCloseEvent, QAction, QKeySequence,
 
 from src.core.utils import resource_path, get_projects_base_dir, set_icon_theme
 from src.ui.pages.project_hub_page import ProjectHubPage
-from src.ui.widgets.experiment_view_widget import ExperimentViewWidget
-from src.ui.pages.plate_layout_page import PlateLayoutPage
-from src.ui.widgets.photo_assistant_widget import PhotoAssistantWidget
-from src.ui.widgets.results_analysis_widget import ResultsAnalysisWidget
-from src.ui.pages.concentration_planner_page import ConcentrationPlannerPage
-from src.ui.pages.project_creation_page import ProjectCreationPage
 from src.core.project_manager import ProjectManager
 from src.ui.dialogs.project_settings_dialog import ProjectSettingsDialog
 from src.ui.dialogs.about_dialog import AboutDialog
 from src.ui.theme_manager import ThemeManager
 
 log = logging.getLogger(__name__)
+
+# The project pages (and the numeric stack behind the analysis page) are imported
+# where they are first built, not here, so the hub appears without waiting for them.
 
 #Worker for loading projects in a background thread
 class ProjectLoadWorker(QObject):
@@ -47,7 +44,22 @@ class ProjectLoadWorker(QObject):
         """Loads the project file and initializes the ProjectManager."""
         try:
             log.info(f"Worker thread starting to load project: {self.path}")
-            manager = ProjectManager(self.path)
+            # Already warm after start-up; if not, this is the thread to pay for it.
+            from src.core.preload import preload_analysis_libs
+            preload_analysis_libs()
+            # ProjectManager creates the database when it is missing, which is
+            # right for a new project and wrong here: a folder copied or renamed
+            # outside the app still holds the old "<name>.db", and opening it
+            # would create an empty project beside the real data.
+            folder = os.path.normpath(self.path)
+            db_name = f"{os.path.basename(folder)}.db"
+            if not os.path.isfile(os.path.join(folder, db_name)):
+                raise FileNotFoundError(
+                    f"This folder has no '{db_name}'. A project's database must be "
+                    "named after its folder; if the folder was renamed or copied, "
+                    "rename it back or rename the .db file to match."
+                )
+            manager = ProjectManager(folder)
             if not manager.get_project_name():
                 raise ValueError("Project data is empty or appears corrupted.")
             self.finished.emit(manager)
@@ -280,11 +292,11 @@ class MainWindow(QMainWindow):
             lambda: self._invoke_on_results("_export_to_docx"),
             status="Choose sections and export the formatted report.")
         self.action_export_tables = self._menu_action(
-            self.menu_export, "Analysis &Tables (CSV)...",
+            self.menu_export, "Analysis &Tables (Excel + CSV)...",
             lambda: self._invoke_on_results("_export_analysis_tables"),
-            status="Write the computed results as CSV tables.")
+            status="Write the computed results as an Excel workbook and CSV tables.")
         self.action_export_raw = self._menu_action(
-            self.menu_export, "Raw &Data (CSV)...",
+            self.menu_export, "Raw &Data (Excel or CSV)...",
             lambda: self._invoke_on_results("_export_to_csv"),
             status="Write one row per well observation.")
         self.action_export_figure = self._menu_action(
@@ -438,10 +450,17 @@ class MainWindow(QMainWindow):
             action = self.menu_open_recent.addAction(name)
             action.setStatusTip(directory)
             if not os.path.isdir(directory):
-                action.setEnabled(False)
-                action.setText(f"{name} (missing)")
+                action.setText(f"{name} (missing - locate...)")
+                action.triggered.connect(
+                    lambda _=False, p=entry.get("db_path", ""): self._locate_missing_project(p)
+                )
                 continue
             action.triggered.connect(lambda _=False, d=directory: self.start_project_load(d))
+
+    def _locate_missing_project(self, db_path: str) -> None:
+        """Let the user point a missing recent project at its new folder."""
+        if self.hub_page.locate_project(db_path):
+            self._populate_recent_menu()
 
     def _update_project_actions(self) -> None:
         """Enable the actions that need an open project."""
@@ -655,6 +674,7 @@ class MainWindow(QMainWindow):
         self.hub_page.populate_project_grid()
 
     def request_create_new_project(self):
+        from src.ui.pages.project_creation_page import ProjectCreationPage
         self._show_hub_internal()
         creation_page = ProjectCreationPage(parent=self)
         creation_page.project_created.connect(self.on_project_created)
@@ -869,6 +889,12 @@ class MainWindow(QMainWindow):
             if hasattr(widget, 'shutdown'):
                 widget.shutdown()
             widget.deleteLater()
+
+        from src.ui.pages.concentration_planner_page import ConcentrationPlannerPage
+        from src.ui.pages.plate_layout_page import PlateLayoutPage
+        from src.ui.widgets.experiment_view_widget import ExperimentViewWidget
+        from src.ui.widgets.photo_assistant_widget import PhotoAssistantWidget
+        from src.ui.widgets.results_analysis_widget import ResultsAnalysisWidget
 
         _info = self.project_manager.get_project_info()
         _conc_data = {

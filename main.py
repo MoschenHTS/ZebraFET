@@ -7,9 +7,8 @@ from PySide6.QtWidgets import (QApplication, QMessageBox, QWidget, QVBoxLayout,
                              QHBoxLayout, QLabel, QGraphicsOpacityEffect)
 from PySide6.QtCore import (Qt, QPropertyAnimation, QEasingCurve, QTimer,
                              QObject, Signal, QStandardPaths)
-from PySide6.QtGui import QIcon, QPixmap, QFileOpenEvent, QFontDatabase
+from PySide6.QtGui import QIcon, QPixmap, QFileOpenEvent, QFont, QFontDatabase
 
-from src.ui.main_window import MainWindow
 from src.ui.theme_manager import ThemeManager
 from src.core.utils import resource_path, app_settings, set_icon_theme
 from src.ui.typography import DESIGN_BASE_PT
@@ -184,6 +183,14 @@ def setup_logging(log_file_path: str | None = None):
     logging.info("Logging configured successfully.")
 
 
+def _preload_analysis_libs():
+    """Warm the analysis imports on a worker while the hub is on screen."""
+    from src.core.preload import preload_analysis_libs
+    from src.core.task_manager import TaskManager
+
+    TaskManager.instance().submit(preload_analysis_libs)
+
+
 def _kick_off_update_check(window, settings):
     from src.core.task_manager import TaskManager
     from src.core.update_checker import check_for_update
@@ -229,13 +236,16 @@ def main():
             log.warning(f"Failed to load bundled font: {_font}")
 
     # Take the family from the bundled font but the size from the system, so the
-    # OS text-size setting reaches the interface. The QSS used to pin 11pt on
-    # QWidget, which overrode it everywhere. The floor is that same 11pt, so the
-    # default appearance is unchanged and only a larger system setting moves it.
+    # OS text-size setting reaches the interface. The floor is the 11pt design
+    # size, so only a larger system setting changes the appearance.
     _base_font = app.font()
     _base_font.setFamily("Inter")
     if _base_font.pointSizeF() > 0:
         _base_font.setPointSizeF(max(_base_font.pointSizeF(), DESIGN_BASE_PT))
+    # Well labels are only 6-8 px at 100% scaling; hinting turns them into
+    # blocks on Windows.
+    _base_font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    _base_font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     app.setFont(_base_font)
 
     # Add file handler now that QStandardPaths is available
@@ -294,10 +304,14 @@ def main():
             splash.show()
             app.processEvents()
 
+    # Imported here, once the splash is up: the main window pulls in the hub, the
+    # dialogs and the theme, which is most of the wait before anything is drawn.
+    from src.ui.main_window import MainWindow
     window = MainWindow(settings, theme_manager)
     app.set_window(window)
 
     QTimer.singleShot(500, window.show)
+    QTimer.singleShot(700, _preload_analysis_libs)
 
     if splash:
         QTimer.singleShot(600, splash.close_splash)

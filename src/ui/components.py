@@ -213,6 +213,7 @@ class WellWidget(QFrame):
         self.is_hovered = False; self.is_assigned = False
         self.conc_id: Optional[str] = None
         self._observation_tooltip = "No notes or conditions recorded for this well."
+        self._inconsistency_text = ""
 
         # Painted rather than styled, so the theme reaches these through the
         # qproperty- rules in the QSS. The defaults below are the dark theme's;
@@ -245,10 +246,8 @@ class WellWidget(QFrame):
         display_status = self.current_status
         if "Absent" in display_status: display_status = "Absent"
 
-        # Base size in LOGICAL PIXELS. macOS (72 logical DPI) rendered the old `pt`
-        # value 1:1 as px, so reusing the same number as `px` preserves the current
-        # appearance while fixing Windows (96 DPI), where `pt` was scaled up 96/72
-        # and overflowed the 65% box.
+        # Base size in logical pixels, not points: pt is scaled by the platform DPI
+        # (96/72 on Windows) and overflows the 65% box.
         base_px = max(6, int(_label_side / 6))
         base_px = self._fit_font_size(self.well_id, display_status, _label_side, base_px)
 
@@ -308,7 +307,10 @@ class WellWidget(QFrame):
         lines.append(f"Group: {self.conc_id}" if self.conc_id else "Group: unassigned")
         lines.append("")
         lines.append(self._observation_tooltip)
-        self.setToolTip("\n".join(lines))
+        tooltip = "\n".join(lines)
+        if self._inconsistency_text:
+            tooltip = f"INCONSISTENCY:\n{self._inconsistency_text}\n\n---\n\n{tooltip}"
+        self.setToolTip(tooltip)
 
     def set_concentration(self, color: QColor, conc_id: Optional[str] = None):
         """Sets the concentration color and group of the well.
@@ -333,12 +335,17 @@ class WellWidget(QFrame):
         if self.is_selected != selected: self.is_selected = selected; self.update()
 
     def set_inconsistent(self, is_inconsistent: bool, tooltip_text: str = ""):
-        """Shows or hides an alert icon for data inconsistencies."""
+        """Shows or hides an alert icon for data inconsistencies.
+
+        The message is held on the widget and composed into the tooltip by
+        _apply_tooltip, so later refreshes keep it and repeat calls do not stack.
+        """
+        text = tooltip_text if is_inconsistent else ""
+        if self._inconsistency_text == text and self.alert_icon.isHidden() != is_inconsistent:
+            return
+        self._inconsistency_text = text
         self.alert_icon.setVisible(is_inconsistent)
-        if is_inconsistent:
-            current_tooltip = self.toolTip()
-            new_tooltip = f"INCONSISTENCY:\n{tooltip_text}\n\n---\n\n{current_tooltip}"
-            self.setToolTip(new_tooltip)
+        self._apply_tooltip()
 
     def enterEvent(self, event):
         """Handles mouse hover enter event."""
@@ -794,8 +801,7 @@ class LoadingOverlay(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("LoadingOverlay")
-        # The scrim and its text are styled per theme; a fixed dark scrim was
-        # unreadable over the light theme.
+        # The scrim and its text are styled per theme so they stay readable in both.
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignCenter)
         layout.setSpacing(20)

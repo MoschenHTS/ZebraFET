@@ -310,3 +310,63 @@ class TestThemedObjectNames:
         dark = self._well_palette(qapp, "dark")
         assert light["selectionRing"].name() != dark["selectionRing"].name()
         assert light["hoverTint"].getRgb() != dark["hoverTint"].getRgb()
+
+
+class TestTabsMarkTheSelection:
+    """Neither theme styled QTabBar, so the native style drew the selection, and
+    it did so only under the dark palette: in the light theme the selected tab was
+    indistinguishable from the others."""
+
+    @staticmethod
+    def _tab_fills(qapp, theme):
+        from PySide6.QtWidgets import QTabBar
+
+        qapp.setStyleSheet(open(utils.resource_path(f"resources/themes/{theme}.qss")).read())
+        bar = QTabBar()
+        for label in ("Day 1 (Completed)", "Day 2", "Day 3"):
+            bar.addTab(label)
+        bar.setCurrentIndex(0)
+        bar.resize(bar.sizeHint())
+        bar.show()
+        qapp.processEvents()
+        image = bar.grab().toImage()
+
+        def fill(index):
+            rect = bar.tabRect(index)
+            return QColor(image.pixel(rect.left() + 4, rect.center().y())).name()
+
+        fills = fill(0), fill(1), fill(2)
+        bar.close()
+        bar.deleteLater()
+        qapp.processEvents()
+        return fills
+
+    @pytest.mark.parametrize("theme", ["light", "dark"])
+    def test_selected_and_unselected_tabs_differ(self, qapp, theme):
+        selected, unselected, _ = self._tab_fills(qapp, theme)
+        assert selected != unselected
+
+    @pytest.mark.parametrize("theme", ["light", "dark"])
+    def test_unselected_tabs_match_each_other(self, qapp, theme):
+        _, first, second = self._tab_fills(qapp, theme)
+        assert first == second
+
+    def test_the_themes_use_their_own_selection_colors(self, qapp):
+        assert self._tab_fills(qapp, "light")[0] == "#cce5ff"
+        assert self._tab_fills(qapp, "dark")[0] == "#094771"
+
+    @pytest.mark.parametrize("theme", ["light", "dark"])
+    def test_a_day_tab_with_its_icon_does_not_clip(self, qapp, theme):
+        from PySide6.QtWidgets import QTabBar
+        from src.core.utils import create_themed_icon
+
+        qapp.setStyleSheet(open(utils.resource_path(f"resources/themes/{theme}.qss")).read())
+        bar = QTabBar()
+        index = bar.addTab(create_themed_icon("check"), "Day 3 (Completed)")
+        bar.show()
+        qapp.processEvents()
+        metrics = QFontMetrics(bar.font())
+        assert bar.tabRect(index).width() >= metrics.horizontalAdvance("Day 3 (Completed)")
+        bar.close()
+        bar.deleteLater()
+        qapp.processEvents()

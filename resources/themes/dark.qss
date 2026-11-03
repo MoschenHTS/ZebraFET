@@ -277,6 +277,36 @@ QFrame#ConcentrationWidget[checked="true"] {
     background-color: #094771;
 }
 
+/* ── Tabs ───────────────────────────────────────────────────────────────── */
+/* Explicit so both themes mark the selected tab by design rather than by what
+   the native style happens to draw. Padding is kept modest so a day tab
+   reading "Day 3 (Completed)" with its check icon does not clip. */
+QTabWidget::pane {
+    border: 1px solid #3e3e3e;
+    top: -1px;
+}
+QTabBar::tab {
+    background-color: #252526;
+    color: #f0f0f0;
+    border: 1px solid #3e3e3e;
+    border-bottom: none;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    padding: 6px 12px;
+    margin-right: 2px;
+}
+QTabBar::tab:selected {
+    background-color: #094771;
+    color: #ffffff;
+    border-color: #0e639c;
+}
+QTabBar::tab:!selected:hover {
+    background-color: #3e3e3e;
+}
+QTabBar::tab:disabled {
+    color: #888888;
+}
+
 QGroupBox {
     border: 1px solid #3e3e3e;
     border-radius: 5px;

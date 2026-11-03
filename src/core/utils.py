@@ -109,6 +109,54 @@ def app_settings():
     return settings
 
 
+_CUSTOM_SUBLETHAL_KEY = "sublethal/custom_conditions"
+
+
+def normalize_condition_name(name: str) -> str:
+    """Trim a condition name and collapse runs of whitespace."""
+    return " ".join(name.split())
+
+
+def get_custom_sublethal_conditions() -> list:
+    """Sublethal conditions the user has added on this computer, in the order added.
+
+    Stored as a JSON string: Qt's INI backend returns a one-item list as a bare
+    string, which would make a list-valued setting unreliable.
+    """
+    import json
+    raw = app_settings().value(_CUSTOM_SUBLETHAL_KEY, "")
+    if isinstance(raw, (list, tuple)):
+        return [str(c) for c in raw]
+    try:
+        value = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
+        return []
+    return [str(c) for c in value] if isinstance(value, list) else []
+
+
+def add_custom_sublethal_condition(name: str) -> str:
+    """Remember a custom sublethal condition on this computer.
+
+    A name matching an existing entry case-insensitively reuses that entry's
+    spelling, so "pericardial OEDEMA" never becomes a second endpoint. Returns
+    the spelling in force. The caller validates the name; this only normalizes.
+    """
+    import json
+    from src.core.constants import NON_LETHAL_ENDPOINTS
+    name = normalize_condition_name(name)
+    known = list(NON_LETHAL_ENDPOINTS) + get_custom_sublethal_conditions()
+    for existing in known:
+        if existing.casefold() == name.casefold():
+            return existing
+    settings = app_settings()
+    settings.setValue(
+        _CUSTOM_SUBLETHAL_KEY,
+        json.dumps(get_custom_sublethal_conditions() + [name]),
+    )
+    settings.sync()
+    return name
+
+
 def _migrate_legacy_settings(settings) -> None:
     """
     Copies keys from the pre-2.2 settings file the first time it is needed.

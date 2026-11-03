@@ -16,7 +16,7 @@ datas += copy_metadata('pandas')
 pyside6_datas, pyside6_binaries, pyside6_hiddenimports = collect_all('PySide6')
 datas    += pyside6_datas
 binaries  = pyside6_binaries
-hiddenimports = ['pandas', 'numpy', 'matplotlib', 'markdown'] + pyside6_hiddenimports
+hiddenimports = ['pandas', 'numpy', 'matplotlib', 'markdown', 'openpyxl'] + pyside6_hiddenimports
 
 a = Analysis(
     ['main.py'],

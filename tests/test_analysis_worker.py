@@ -37,7 +37,7 @@ STANDARD_DESIGN = [
     ("C5", "Substrate", 16.0, [4, 12, 18, 20]),
 ]
 
-MALFORMATIONS = "Pericardial oedema,Yolk sac oedema"
+MALFORMATIONS = "Pericardial oedema\x1fYolk sac oedema"
 
 
 def build_observations(design=STANDARD_DESIGN, days=DAYS,

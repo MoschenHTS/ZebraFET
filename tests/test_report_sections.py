@@ -285,3 +285,132 @@ class TestReferenceCompleteness:
         text = self._text(tmp_path, snapshot)
         assert "contingent upon the mortality in the control group(s) not exceeding" not in text
         assert "control hatching rate at the end of the exposure" in text
+
+
+class TestCarriedSublethalDisclosure:
+    SENTENCE = "carried forward to later days"
+
+    def test_stated_when_the_project_carries_findings(self, tmp_path, snapshot):
+        snapshot["carry_sublethal"] = True
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert self.SENTENCE in text
+
+    def test_absent_when_it_does_not(self, tmp_path, snapshot):
+        snapshot["carry_sublethal"] = False
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert self.SENTENCE not in text
+
+    def test_absent_from_a_snapshot_that_predates_the_setting(self, tmp_path, snapshot):
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert self.SENTENCE not in text
+
+
+class TestWellsPerGroupWording:
+    """'wells' is a per-group setting; every well holds one embryo."""
+
+    @staticmethod
+    def _set(snapshot, groups):
+        snapshot["concentration_settings"] = {"concentrations": groups}
+
+    def test_uniform_groups_state_wells_not_embryos_per_well(self, tmp_path, snapshot):
+        self._set(snapshot, [
+            {"id": "ctrl", "type": "Control", "value": 0.0, "replicates": 3, "wells": 10, "per_plate": False},
+            {"id": "s1", "type": "Substrate", "value": 1.0, "replicates": 3, "wells": 10, "per_plate": False},
+        ])
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert "Each group comprised 10 wells per replicate, with one embryo per well." in text
+        assert "10 embryos per well" not in text
+
+    def test_groups_that_differ_are_listed_separately(self, tmp_path, snapshot):
+        self._set(snapshot, [
+            {"id": "ctrl", "type": "Control", "value": 0.0, "replicates": 3, "wells": 4, "per_plate": False},
+            {"id": "s1", "type": "Substrate", "value": 1.0, "replicates": 3, "wells": 20, "per_plate": False},
+        ])
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert "negative control: 4 wells per replicate" in text
+        assert "1.0 mg/L: 20 wells per replicate" in text
+        assert "each well held one embryo" in text
+
+    def test_per_plate_groups_say_so(self, tmp_path, snapshot):
+        self._set(snapshot, [
+            {"id": "ctrl", "type": "Control", "value": 0.0, "replicates": 3, "wells": 1, "per_plate": True},
+            {"id": "s1", "type": "Substrate", "value": 1.0, "replicates": 3, "wells": 1, "per_plate": True},
+        ])
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert "Each group comprised 1 well per plate, with one embryo per well." in text
+
+
+class TestExposureDesignClaims:
+    """The methods text states only what the project's groups and settings contain."""
+
+    @staticmethod
+    def _groups(snapshot, types, solvent=None):
+        snapshot["concentration_settings"] = {"concentrations": [
+            {"id": f"g{i}", "type": t, "value": float(i), "replicates": 3, "wells": 10, "per_plate": False}
+            for i, t in enumerate(types)
+        ]}
+        snapshot["substance_details"] = {"solvent_used": solvent} if solvent else {}
+
+    def test_solvent_named_without_a_solvent_control_group(self, tmp_path, snapshot):
+        self._groups(snapshot, ["Control", "Substrate"], solvent="DMSO")
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert "no solvent control group was included" in text
+        assert "Both a negative control" not in text
+
+    def test_both_controls_present(self, tmp_path, snapshot):
+        self._groups(snapshot, ["Control", "Solvent Control", "Substrate"], solvent="DMSO")
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert "Both a negative control (dilution water only) and a solvent control (DMSO)" in text
+
+    def test_no_control_groups_at_all(self, tmp_path, snapshot):
+        self._groups(snapshot, ["Substrate", "Substrate"])
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert "No negative or solvent control group was included" in text
+        assert "negative control (dilution water only) was run" not in text
+
+    @pytest.mark.parametrize("procedure, expected", [
+        ("Static", "No solution renewal was performed."),
+        ("Semi-static renewal", "Solutions were renewed every 24 hours."),
+        ("Flow-through", "continuously replaced by flow-through"),
+    ])
+    def test_exposure_type_text(self, tmp_path, snapshot, procedure, expected):
+        snapshot["methodology"] = {"test_procedure": procedure}
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert expected in text
+
+
+class TestPositiveControlSentence:
+    @staticmethod
+    def _pcs(snapshot, values, substance="3,4-dichloroaniline"):
+        groups = [{"id": "ctrl", "type": "Control", "value": 0.0, "replicates": 3, "wells": 10, "per_plate": False}]
+        groups += [{"id": f"pc{i}", "type": "Positive Control", "value": v, "replicates": 3, "wells": 10,
+                    "per_plate": False} for i, v in enumerate(values)]
+        snapshot["concentration_settings"] = {"concentrations": groups}
+        snapshot["substance_details"] = {"positive_control_substance": substance}
+
+    def test_single_positive_control(self, tmp_path, snapshot):
+        self._pcs(snapshot, [4.0])
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert ("A positive control using 3,4-dichloroaniline at a concentration of 4 mg/L "
+                "was included to assess test sensitivity.") in text
+        assert "to validate test sensitivity" not in text
+
+    def test_every_positive_control_is_reported(self, tmp_path, snapshot):
+        self._pcs(snapshot, [2.0, 4.0])
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert "at 2 concentrations (2, 4 mg/L)" in text
+
+    def test_blank_substance_is_flagged_not_left_empty(self, tmp_path, snapshot):
+        self._pcs(snapshot, [4.0], substance="")
+        _, text, _ = _render(tmp_path, snapshot, _analysis())
+        assert "using [Not specified] at a concentration" in text
+
+
+class TestPlaceholders:
+    def test_blank_fields_read_not_specified_never_insert(self, tmp_path, snapshot):
+        snapshot.update(substance="", main_researcher="", test_conditions={})
+        _, text, cells = _render(tmp_path, snapshot, _analysis())
+        everything = text + " " + " ".join(cells)
+        assert "[Insert" not in everything
+        assert "Principal Investigator: [Not specified]" in everything
+        assert everything.count("[Not specified]") >= 8

@@ -1,5 +1,5 @@
 """
-analysis_export.py — Write a completed analysis as CSV tables.
+analysis_export.py — Write a completed analysis as CSV tables and an Excel workbook.
 
 The raw-data export carries one row per well observation, which is the input to
 the analysis rather than its output: everything the application computed —
@@ -7,10 +7,15 @@ the per-group summary, the endpoints, the sublethal battery, the effect sizes �
 had to be read off the screen and retyped to reach a statistics package or a
 manuscript table. These are those results, in the shape they were computed.
 
+The CSVs suit a statistics package. Excel in a locale that writes decimals with a
+comma reads a comma-delimited CSV as a single column, so the same tables are also
+written as one workbook, which opens correctly whatever the locale.
+
 Kept free of Qt so the same tables can be produced from a script.
 """
 import logging
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -191,19 +196,61 @@ def _timeseries_table(results: Dict[str, Any]) -> Optional[pd.DataFrame]:
     ])
 
 
+WORKBOOK_SHEETS = ("summary", "endpoints", "sublethal_tests", "effect_sizes", "lc50_timeseries")
+
+
+def raw_data_table(df: pd.DataFrame) -> pd.DataFrame:
+    """The raw-data frame with list-valued columns joined into readable text.
+
+    The analysis keeps each well's sublethal conditions as a Python list, which a
+    spreadsheet would show as its repr, brackets and quotes included.
+    """
+    out = df.copy()
+    for column in out.columns:
+        if out[column].map(lambda v: isinstance(v, (list, tuple, set))).any():
+            out[column] = out[column].map(
+                lambda v: "; ".join(map(str, v)) if isinstance(v, (list, tuple, set)) else v
+            )
+    return out
+
+
+def write_raw_data(df: pd.DataFrame, path: str) -> None:
+    """Write the raw per-well table as .xlsx or CSV, chosen by the extension."""
+    table = raw_data_table(df)
+    if path.lower().endswith(".xlsx"):
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            table.to_excel(writer, sheet_name="raw_data", index=False)
+    else:
+        table.to_csv(path, index=False, encoding=_ENCODING)
+
+
 def export_analysis(results: Dict[str, Any], project_data: Dict[str, Any],
                     out_dir: str) -> List[str]:
     """Write the analysis tables into *out_dir*; return the filenames written.
 
     A table with nothing in it is not written at all, so the folder shows what
-    the analysis actually produced rather than a set of empty files.
+    the analysis actually produced rather than a set of empty files. The CSVs are
+    followed by one workbook holding the same tables, one sheet each.
     """
     os.makedirs(out_dir, exist_ok=True)
     written: List[str] = []
-    _write(_summary_table(results), out_dir, "summary.csv", written)
-    _write(_endpoints_table(results, project_data), out_dir, "endpoints.csv", written)
-    _write(_sublethal_table(results), out_dir, "sublethal_tests.csv", written)
-    _write(_effect_size_table(results), out_dir, "effect_sizes.csv", written)
-    _write(_timeseries_table(results), out_dir, "lc50_timeseries.csv", written)
+    tables = {
+        "summary": _summary_table(results),
+        "endpoints": _endpoints_table(results, project_data),
+        "sublethal_tests": _sublethal_table(results),
+        "effect_sizes": _effect_size_table(results),
+        "lc50_timeseries": _timeseries_table(results),
+    }
+    for name, table in tables.items():
+        _write(table, out_dir, f"{name}.csv", written)
+
+    present = {name: t for name, t in tables.items() if t is not None and not t.empty}
+    if present:
+        project_name = re.sub(r'[<>:"/\\|?*]', "_", project_data.get("project_name") or "project")
+        workbook = f"FET_Analysis_{project_name}.xlsx"
+        with pd.ExcelWriter(os.path.join(out_dir, workbook), engine="openpyxl") as writer:
+            for name, table in present.items():
+                table.to_excel(writer, sheet_name=name, index=False)
+        written.append(workbook)
     log.info(f"Analysis exported to {out_dir}: {', '.join(written)}")
     return written

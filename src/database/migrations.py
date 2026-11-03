@@ -215,6 +215,22 @@ def _migrate_v12_to_v13(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_v13_to_v14(conn: sqlite3.Connection) -> None:
+    """Add the per-project switch for carrying sublethal findings forward.
+
+    Existing projects get 0: their later days were scored without sublethal
+    findings being carried, and turning it on would change what a reopened day
+    shows. Only projects created from 2.3.0 on default to 1.
+    """
+    try:
+        conn.execute(
+            "ALTER TABLE project ADD COLUMN carry_sublethal INTEGER NOT NULL DEFAULT 0"
+        )
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e).lower():
+            raise
+
+
 # Map target_version → migration function
 # Add new entries here as the schema evolves.
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
@@ -231,6 +247,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     11: _migrate_v10_to_v11,
     12: _migrate_v11_to_v12,
     13: _migrate_v12_to_v13,
+    14: _migrate_v13_to_v14,
 }
 
 

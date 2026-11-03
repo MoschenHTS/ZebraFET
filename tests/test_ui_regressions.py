@@ -329,3 +329,55 @@ class TestPlateCounters:
         text = page._counter_labels["Co1"].text()
         for noise in ("complete", "over plan", "still to assign", "✓", "•", "!"):
             assert noise not in text
+
+
+class TestOpeningAFolderWithoutItsDatabase:
+    """A project folder copied or renamed outside the app keeps its old .db name.
+
+    Loading refuses such a folder instead of letting ProjectManager create an
+    empty "<folder>.db" beside the real database.
+    """
+
+    def test_load_refuses_and_writes_nothing(self, qapp, tmp_path):
+        from src.ui.main_window import ProjectLoadWorker
+
+        original = tmp_path / "Alpha"
+        ProjectManager.create_new(str(original), {"project_name": "Alpha"}).close()
+        copy = tmp_path / "Alpha copy"
+        copy.mkdir()
+        (copy / "Alpha.db").write_bytes((original / "Alpha.db").read_bytes())
+
+        worker = ProjectLoadWorker(str(copy))
+        loaded, errors = [], []
+        worker.finished.connect(loaded.append)
+        worker.error.connect(errors.append)
+        worker.run()
+
+        assert not loaded
+        assert errors and "Alpha copy.db" in errors[0]
+        assert sorted(p.name for p in copy.iterdir()) == ["Alpha.db"]
+
+
+class TestDayActionFailuresAreReported:
+    """The finalize, reopen and water-quality handlers logged through a `log`
+    the module never defined, so each failure raised NameError in place of the
+    dialog that explains it."""
+
+    def test_a_failed_finalize_shows_its_dialog(self, qapp, tmp_path, monkeypatch):
+        from PySide6.QtWidgets import QMessageBox
+        from src.ui.widgets.experiment_view_widget import ExperimentViewWidget
+
+        m = ProjectManager.create_new(str(tmp_path / "Fails"), {"project_name": "Fails"})
+        view = ExperimentViewWidget(m)
+        shown = []
+        monkeypatch.setattr(QMessageBox, "critical",
+                            staticmethod(lambda *a, **k: shown.append(a[1])))
+
+        def boom(day):
+            raise RuntimeError("disk full")
+        monkeypatch.setattr(m, "finalize_day", boom)
+        view._handle_finalize_button_click(1)
+
+        assert shown == ["Day Not Finalized"]
+        view.deleteLater()
+        m.close()

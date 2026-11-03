@@ -210,18 +210,24 @@ class TestHamiltonTrimming:
     def test_endpoints_are_interpolated_not_snapped_to_the_grid(self):
         """A trim landing between two doses must not round out to a tested dose.
 
-        Clipping would place the limit on the grid and shift the mean; the two
-        estimates therefore differ, and the interpolated one is the defined
-        quantity.
+        Doses 1, 2, 4, 8, 16 with 1, 6, 8, 14, 17 of 20 dead give a smoothed
+        response of 5, 30, 40, 70, 85 % and trim = 0.2. Writing d = log10(dose):
+
+        * interpolated band limits, where the response equals 20 % and 80 %:
+          lo = 0 + (0.20 - 0.05)/(0.30 - 0.05) * log10(2)
+          hi = log10(8) + (0.80 - 0.70)/(0.85 - 0.70) * log10(2)
+        * the retained response rescaled by (p - 0.2)/0.6 is 0, 1/6, 1/3, 5/6, 1
+          at lo, d(2), d(4), d(8), hi, and the estimate is 10 raised to the sum of
+          interval midpoints times the rescaled increments, giving 4.5595.
+
+        Clipping the response to the trim at the end doses instead keeps the
+        limits on the grid and gives 4.4898, so the two must differ.
         """
         x = [1.0, 2.0, 4.0, 8.0, 16.0]
-        k, n = [2, 6, 10, 14, 18], [20] * 5
+        k, n = [1, 6, 8, 14, 17], [20] * 5
         r = trimmed_spearman_karber(x, k, n, trim=0.2)
-        assert r["lc50_numeric"] is not None
-        # The retained band starts strictly inside the first interval, so the
-        # estimate cannot equal the one a grid-snapped band would give.
-        snapped = trimmed_spearman_karber(x[1:], k[1:], n[1:], trim=0.0)
-        assert r["lc50_numeric"] != pytest.approx(snapped["lc50_numeric"], rel=1e-9)
+        assert r["lc50_numeric"] == pytest.approx(4.559541917959319, rel=1e-9)
+        assert r["lc50_numeric"] != pytest.approx(4.489848193237494, rel=1e-3)
 
     def test_a_response_that_cannot_be_trimmed_is_refused(self):
         r = trimmed_spearman_karber([1.0, 2.0, 4.0], [1, 2, 3], [20] * 3)

@@ -142,3 +142,36 @@ class TestTG236ReportFields:
         """It must not acquire a default on the way through the dialog."""
         ProjectSettingsDialog(populated_project).accept()
         assert populated_project.get_test_conditions()["fertilization_rate"] == ""
+
+
+class TestAcceptGuards:
+    def test_a_blank_project_name_is_refused(self, app, populated_project, monkeypatch):
+        from PySide6.QtWidgets import QMessageBox
+
+        warned = []
+        monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warned.append(a)))
+        dialog = ProjectSettingsDialog(populated_project)
+        dialog.name_input.setText("   ")
+        dialog.accept()
+        assert warned
+        assert populated_project.get_project_name() == "Populated"
+
+    def test_shortening_the_test_below_a_finalized_day_asks_first(
+            self, app, populated_project, monkeypatch):
+        from PySide6.QtWidgets import QMessageBox
+
+        for d in (1, 2, 3, 4):
+            populated_project.set_day_as_completed(d)
+        prompts = []
+
+        def answer_no(parent, title, text, *a, **k):
+            prompts.append(text)
+            return QMessageBox.No
+
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(answer_no))
+        dialog = ProjectSettingsDialog(populated_project)
+        dialog.days_input.setValue(2)
+        dialog.accept()
+
+        assert any("3, 4" in t for t in prompts)
+        assert populated_project.get_project_info()["num_days"] == 4

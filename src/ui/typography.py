@@ -1,12 +1,10 @@
 """
 typography.py — Font sizes expressed relative to the application font.
 
-The QSS used to pin 11pt on QWidget, so every size chosen in Python could be an
-absolute point size and still look consistent. Now that the base font comes from
-the system, absolute sizes no longer hold their relationship to body text: at a
-large system font setting an 18pt heading would be smaller than the paragraph
-under it. These helpers restate the original design sizes as ratios of the
-11pt baseline they were chosen against.
+The base font follows the system text-size setting, so absolute point sizes do
+not keep their relationship to body text: at a large setting an 18pt heading
+would be smaller than the paragraph under it. These helpers express the design
+sizes as ratios of the 11pt baseline they were chosen against.
 """
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication

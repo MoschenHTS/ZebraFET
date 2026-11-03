@@ -6,7 +6,7 @@ regenerate the PDF after every edit.
 
 # ZebraFET User Guide
 
-**Software version 2.2.2 — guideline: OECD Test Guideline 236 (2025 edition)**
+**Software version 2.3.0 — guideline: OECD Test Guideline 236 (2025 edition)**
 
 This guide follows a Fish Embryo Acute Toxicity (FET) test from the first
 concentration calculation to the finished report. Each section covers one stage
@@ -44,6 +44,15 @@ folder. **Help > Open Log Folder** reveals it; you never need its path otherwise
 
 Start from the Projects Hub — the screen ZebraFET opens on. Choose **Create New
 Project** (or **File > New Project**, Ctrl+N).
+
+The hub lists your projects as cards. The search box above them narrows the list
+by name, researcher or substance, and **Sort by** orders it by last modified,
+name, start date or progress; the sort you pick is remembered. A project whose
+folder has been moved or renamed appears greyed as "Folder not found". Click it
+(or right-click > **Locate Folder...**) and choose the folder that holds the
+project; the folder must contain a database named after itself, such as
+`MyProject/MyProject.db`. **Remove from List** drops the entry without touching
+any files.
 
 ### Identify the experiment
 
@@ -162,7 +171,22 @@ morphological endpoints are offered as checkboxes:
 - Uninflated swim bladder
 - Developmental delay
 
+To record something the list does not cover, type it into the box under the
+checkboxes and press **+ Add**. The condition is remembered on this computer, so
+it is offered on every well and in every project from then on, and it is analysed
+like the nine standard endpoints. Names cannot contain a comma, and a name that
+matches an existing one in a different letter case reuses the existing spelling.
+
+In a project created with version 2.3.0 or later, a well's sublethal conditions
+carry forward to the following days until you change them, as the status does.
+Untick a condition on the day it no longer applies. Projects created with earlier
+versions do not carry conditions forward.
+
 The notes field takes free text for anything the checkboxes do not cover.
+
+A well whose status contradicts the day before (a dead embryo recorded as alive)
+shows a warning triangle as soon as the entry is saved; it clears when either day
+is corrected.
 
 Every edit is written to the project database as you make it. There is no unsaved
 state to lose.
@@ -284,11 +308,15 @@ buttons above the plot area.
   tables, figures and appendices. A picker lets you choose which optional
   sections to include; the test validity assessment and the lethal endpoint
   results are always present. Your selection is remembered for the next report.
-- **Analysis Tables (CSV)** — a folder of the computed results: per-group
-  summary, endpoints, sublethal tests and effect sizes, ready for a statistics
+- **Analysis Tables (Excel + CSV)** — a folder of the computed results:
+  per-group summary, endpoints, sublethal tests and effect sizes. It holds one
+  Excel workbook (one sheet per table), which opens correctly whatever your
+  regional number format, and the same tables as CSV files for a statistics
   package.
-- **Raw Data (CSV)** — one row per well observation. This is the input to the
-  analysis, not its output, and is the right export for reanalysis elsewhere.
+- **Raw Data (Excel or CSV)** — one row per well observation, as a workbook or a
+  CSV; choose the type in the save dialog. This is the input to the analysis, not
+  its output, and is the right export for reanalysis elsewhere. A well's
+  sublethal conditions are listed in one cell, separated by semicolons.
 - **Current Figure** — the visible figure as PNG, SVG or PDF at 600 dpi.
   **Edit > Copy Figure** puts the same image on the clipboard.
 - **Project Archive (.zfet)** — the whole project, photographs included, as one

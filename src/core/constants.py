@@ -5,7 +5,7 @@ All modules should import from here. No project-level imports are made from
 this file so it can be safely imported anywhere without circular-import risk.
 """
 
-APP_VERSION = "2.2.2"
+APP_VERSION = "2.3.0"
 
 #: The species OECD TG 236 is written for, and the default for a new project.
 #: The schema carries the same default; keep the two in step.
@@ -37,6 +37,10 @@ LETHAL_ENDPOINTS = [
     "Non-detachment of the tail",
     "Lack of heartbeat",
 ]
+
+#: Joins the conditions of one well in the analysis query. A condition name may
+#: contain a comma (older versions allowed it), so a comma cannot be the joiner.
+CONDITION_SEPARATOR = "\x1f"
 
 # ---------------------------------------------------------------------------
 # 9 sublethal morphological endpoints.
@@ -98,3 +102,36 @@ PLATE_FORMATS: dict[str, tuple[int, int]] = {
     "6-well":  (2, 3),
 }
 DEFAULT_PLATE_FORMAT = "96-well"
+
+
+# ---------------------------------------------------------------------------
+# Analysis options, kept here so the interface can name them without importing SciPy.
+# ---------------------------------------------------------------------------
+#: Reference-control selections offered to the user. The negative (dilution
+#: water) control and the solvent control are separate groups whose mortality
+#: may differ, so which of them dose groups are compared against is a scientific
+#: choice rather than an implementation detail. ZebraFET never makes that choice
+#: automatically: it reports the Control-vs-Solvent-Control comparison and lets
+#: the operator select, so the decision is explicit and recorded.
+CONTROL_MODE_POOLED = "pooled"
+CONTROL_MODE_NEGATIVE = "control"
+CONTROL_MODE_SOLVENT = "solvent"
+CONTROL_MODES = (CONTROL_MODE_POOLED, CONTROL_MODE_NEGATIVE, CONTROL_MODE_SOLVENT)
+
+NOEC_CORRECTION_HOLM = "holm"
+NOEC_CORRECTION_BONFERRONI = "bonferroni"
+NOEC_CORRECTIONS = (NOEC_CORRECTION_HOLM, NOEC_CORRECTION_BONFERRONI)
+
+#: Human-readable names, used wherever the record has to stand on its own —
+#: the Word report and the exported CSV tables.
+NOEC_CORRECTION_LABELS = {
+    NOEC_CORRECTION_HOLM: "Holm-Bonferroni",
+    NOEC_CORRECTION_BONFERRONI: "Bonferroni",
+}
+
+#: Names for the interface, where the surrounding controls supply the context
+#: and the full name is too wide for the dropdown. Both name the same methods.
+NOEC_CORRECTION_SHORT_LABELS = {
+    NOEC_CORRECTION_HOLM: "Holm",
+    NOEC_CORRECTION_BONFERRONI: "Bonferroni",
+}

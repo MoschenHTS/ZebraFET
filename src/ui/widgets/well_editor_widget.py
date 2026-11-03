@@ -8,6 +8,10 @@ from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QKeyEvent
 
 from src.core.project_manager import ProjectManager
+from src.core.utils import (
+    add_custom_sublethal_condition, get_custom_sublethal_conditions,
+    normalize_condition_name,
+)
 from src.ui.commands import well_state
 from src.core.constants import (
     STATUS_LIVE_EMBRYO, STATUS_DEAD_EMBRYO, STATUS_LIVE_HATCHED,
@@ -83,6 +87,10 @@ class WellEditorWidget(QWidget):
         self.sublethal_checkboxes: List[QCheckBox] = []
         self.lethal_checkboxes: List[QCheckBox] = []
         self._shown_warnings: set = set()
+        #: Custom conditions known to this computer and recorded in this project,
+        #: read once and refreshed when one is added, rather than per well click.
+        self._shared_conditions: List[str] = []
+        self._shared_conditions_loaded = False
 
         self._notes_save_timer = QTimer(self)
         self._notes_save_timer.setSingleShot(True)
@@ -131,7 +139,10 @@ class WellEditorWidget(QWidget):
         add_new_layout = QHBoxLayout(); self.new_sublethal_input = QLineEdit(); self.new_sublethal_input.setPlaceholderText("Type new condition...")
         self.new_sublethal_input.returnPressed.connect(self._add_new_sublethal_condition); self.add_sublethal_btn = QPushButton("+ Add")
         self.add_sublethal_btn.clicked.connect(self._add_new_sublethal_condition); add_new_layout.addWidget(self.new_sublethal_input); add_new_layout.addWidget(self.add_sublethal_btn)
-        self.sublethal_main_layout.addLayout(add_new_layout); editor_layout.addWidget(sublethal_group)
+        self.sublethal_main_layout.addLayout(add_new_layout)
+        self.sublethal_message = QLabel(); self.sublethal_message.setWordWrap(True)
+        self.sublethal_message.setObjectName("ReadOnlyNotice"); self.sublethal_message.setVisible(False)
+        self.sublethal_main_layout.addWidget(self.sublethal_message); editor_layout.addWidget(sublethal_group)
         
         self.info_group = QGroupBox("Additional Information"); info_layout = QVBoxLayout(self.info_group)
         self.notes_edit = CustomTextEdit(); self.notes_edit.setPlaceholderText("Enter any notes for this well on this day...")
@@ -163,6 +174,13 @@ class WellEditorWidget(QWidget):
             day_index (int): The index of the day.
             read_only (bool): Display the well's data without allowing edits.
         """
+        # A note typed just before moving on is still waiting on the debounce
+        # timer. Write it to the well it was typed in while that is still the
+        # active well; left to fire later, it would save into the next well.
+        if self._notes_save_timer.isActive():
+            self._notes_save_timer.stop()
+            self._save_changes()
+
         self.well_id = well_id; self.plate_index = plate_index; self.day_index = day_index
         self.read_only = read_only
         self._shown_warnings.clear()
@@ -230,7 +248,7 @@ class WellEditorWidget(QWidget):
                 cb.setChecked(cb.text() in current_lethal)
 
             current_sublethal = well_data.get("sublethal_conditions", [])
-            all_possible_conditions = sorted(list(set(self.PREDEFINED_SUBLETHAL + current_sublethal)))
+            all_possible_conditions = self._offered_conditions(current_sublethal)
             for i in reversed(range(self.sublethal_layout.count())):
                 widget = self.sublethal_layout.itemAt(i).widget()
                 if widget: widget.setParent(None)
@@ -238,7 +256,14 @@ class WellEditorWidget(QWidget):
             for condition in all_possible_conditions:
                 self._add_sublethal_checkbox(condition, condition in current_sublethal)
 
-            self.notes_edit.setText(well_data.get("notes", ""))
+            # setText emits textChanged even when the text is unchanged, which would
+            # start the notes timer and save the well as hand-entered (auto_filled=0).
+            # _loading cannot suppress it, because the timer fires after loading ends.
+            self.notes_edit.blockSignals(True)
+            try:
+                self.notes_edit.setText(well_data.get("notes", ""))
+            finally:
+                self.notes_edit.blockSignals(False)
         finally:
             self.status_group.blockSignals(False)
             self.lethal_endpoints_group.blockSignals(False)
@@ -255,14 +280,58 @@ class WellEditorWidget(QWidget):
         cb.stateChanged.connect(self._save_changes); self.sublethal_layout.addWidget(cb)
         self.sublethal_checkboxes.append(cb)
 
+    def _offered_conditions(self, current: List[str]) -> List[str]:
+        """The checkbox list: the predefined endpoints, the conditions added on
+        this computer, those already recorded in the project, and this well's own."""
+        if not self._shared_conditions_loaded:
+            self._refresh_shared_conditions()
+        names: List[str] = []
+        seen = set()
+        for name in (list(self.PREDEFINED_SUBLETHAL) + self._shared_conditions
+                     + list(current)):
+            if name not in seen:
+                seen.add(name)
+                names.append(name)
+        return sorted(names)
+
+    def _refresh_shared_conditions(self) -> None:
+        recorded = self.manager.get_recorded_sublethal_conditions()
+        self._shared_conditions = sorted(set(get_custom_sublethal_conditions()) | set(recorded))
+        self._shared_conditions_loaded = True
+
     def _add_new_sublethal_condition(self) -> None:
         """
         Handles the creation of a custom sublethal condition from the user input field.
+
+        The name is remembered on this computer so every well, in every project,
+        offers it. A comma is refused because it would read as two conditions in
+        older exports; a name matching an existing one in any letter case reuses
+        that spelling instead of becoming a second endpoint.
         """
-        new_condition_text = self.new_sublethal_input.text().strip()
-        if new_condition_text:
-            self._add_sublethal_checkbox(new_condition_text, checked=True)
-            self.new_sublethal_input.clear(); self.interaction_occurred.emit()
+        name = normalize_condition_name(self.new_sublethal_input.text())
+        if not name:
+            return
+        if "," in name:
+            self._show_condition_message("A condition name cannot contain a comma.")
+            return
+        self._show_condition_message("")
+        offered = list(self.PREDEFINED_SUBLETHAL) + self._shared_conditions + [
+            cb.text() for cb in self.sublethal_checkboxes]
+        name = next((k for k in offered if k.casefold() == name.casefold()), name)
+        name = add_custom_sublethal_condition(name)
+        self._refresh_shared_conditions()
+
+        existing = next((cb for cb in self.sublethal_checkboxes if cb.text() == name), None)
+        if existing is not None:
+            existing.setChecked(True)
+        else:
+            self._add_sublethal_checkbox(name, checked=True)
+            self._save_changes()
+        self.new_sublethal_input.clear(); self.interaction_occurred.emit()
+
+    def _show_condition_message(self, text: str) -> None:
+        self.sublethal_message.setText(text)
+        self.sublethal_message.setVisible(bool(text))
 
     def force_save(self) -> None:
         """
