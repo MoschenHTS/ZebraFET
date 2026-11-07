@@ -3,7 +3,7 @@ message: "If you use ZebraFET in your research, please cite it using the metadat
 type: software
 title: "ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)"
 version: "2.3.0"
-date-released: "2026-10-31"
+date-released: "2026-11-07"
 doi: "10.5281/zenodo.20183712"
 identifiers:
   - type: other

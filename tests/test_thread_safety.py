@@ -130,3 +130,21 @@ class TestConcurrentAccess:
         assert project._conn.execute(
             "SELECT COUNT(*) FROM well_photos"
         ).fetchone()[0] == len(sources)
+
+
+def test_concentration_map_is_not_cached_from_a_build_that_predates_a_change(project):
+    stale_rows = project.get_concentrations()
+    real_get = project.get_concentrations
+
+    def get_then_change():
+        project.set_concentrations(
+            [dict(CONCENTRATIONS[0], id="renamed")] + CONCENTRATIONS[1:],
+            required_embryos=8, required_plates=1,
+        )
+        return stale_rows
+
+    project.get_concentrations = get_then_change
+    project.get_concentration_map()
+    project.get_concentrations = real_get
+
+    assert "renamed" in project.get_concentration_map()

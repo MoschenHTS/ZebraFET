@@ -164,8 +164,9 @@ class AnalysisWorker(QObject):
                     if r["conc_type"] == "Positive Control":
                         return float("nan")
                     scored = evaluable_n(r)
-                    obs = (r["dead"] / scored * 100) if scored else 0.0
-                    return abbott_correct(obs, control_pct)
+                    if not scored:
+                        return float("nan")
+                    return abbott_correct(r["dead"] / scored * 100, control_pct)
                 summary_df["mortality_abbott"] = summary_df.apply(_abbott_row, axis=1)
 
             lc50_results = self._calculate_lc50(plot_data_mortality, count_data, control_counts)
@@ -625,9 +626,7 @@ class AnalysisWorker(QObject):
 
         plot_df = summary_df.copy()
         plot_df['_denominator'] = evaluable_n(plot_df)
-        plot_df['percent'] = (
-            plot_df[key] / plot_df['_denominator'].replace(0, np.nan) * 100
-        ).fillna(0)
+        plot_df['percent'] = plot_df[key] / plot_df['_denominator'].replace(0, np.nan) * 100
         plot_df['color'] = plot_df['conc_type'].map(PUB_COLORS).fillna(PUB_COLORS['Substrate'])
         plot_df = plot_df.sort_values(by='conc_value')
 
@@ -638,8 +637,8 @@ class AnalysisWorker(QObject):
         lo_err, hi_err = [], []
         for _, r in plot_df.iterrows():
             _c, lo, hi = wilson_ci(int(r[key]), int(r['_denominator']))
-            lo_err.append(max(0.0, r['percent'] - lo))
-            hi_err.append(max(0.0, hi - r['percent']))
+            lo_err.append(0.0 if pd.isna(r['percent']) else max(0.0, r['percent'] - lo))
+            hi_err.append(0.0 if pd.isna(r['percent']) else max(0.0, hi - r['percent']))
         ax.errorbar(range(len(plot_df)), plot_df['percent'], yerr=[lo_err, hi_err],
                     fmt='none', ecolor='black', elinewidth=0.6, capsize=2, zorder=5)
 
@@ -878,7 +877,7 @@ class ReportWorker(QObject):
             generator = ReportGenerator(self.snapshot, self.project_dir,
                                         self.analysis_results, sections=self.sections)
             success = generator.generate_report(self.file_path)
-            message = self.file_path if success else "An unknown error occurred during report generation."
+            message = self.file_path if success else (generator.last_error or "An unknown error occurred during report generation.")
             self.finished.emit(success, message)
         except Exception as e:
             log.error(f"Error in ReportWorker: {e}", exc_info=True)

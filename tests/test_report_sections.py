@@ -414,3 +414,21 @@ class TestPlaceholders:
         assert "[Insert" not in everything
         assert "Principal Investigator: [Not specified]" in everything
         assert everything.count("[Not specified]") >= 8
+
+
+class TestTitlePageDate:
+    def test_completion_is_start_plus_the_test_length(self, tmp_path, snapshot):
+        snapshot.update(start_date="2025-01-01", num_days=4)
+        _, text, _ = _render(tmp_path, snapshot, _analysis(analysis_day=4))
+        assert "Date of Study Completion: January 05, 2025" in text
+
+    def test_partial_analysis_is_not_called_completion(self, tmp_path, snapshot):
+        snapshot.update(start_date="2025-01-01", num_days=4)
+        _, text, _ = _render(tmp_path, snapshot, _analysis(analysis_day=2))
+        assert "Date of Last Observation: January 03, 2025" in text
+        assert "Date of Study Completion" not in text
+
+    def test_missing_start_date_is_flagged(self, tmp_path, snapshot):
+        snapshot.update(start_date="", num_days=4)
+        _, text, _ = _render(tmp_path, snapshot, _analysis(analysis_day=4))
+        assert "Date of Study Completion: [Not specified]" in text

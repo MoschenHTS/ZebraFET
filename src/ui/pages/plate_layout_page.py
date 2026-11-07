@@ -33,12 +33,23 @@ class ConcentrationWidget(QFrame):
         self.id_label = QLabel(self.concentration_data['id']); self.id_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.color_swatch); layout.addWidget(self.id_label)
         self._is_checked = False
-    
-    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName(f"Concentration {self.concentration_data['id']}")
+
+    def _select(self) -> None:
         if not self.isChecked():
             self.setChecked(True)
             self.clicked.emit()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._select()
         super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self._select()
+        else:
+            super().keyPressEvent(event)
 
     def isChecked(self) -> bool:
         return self._is_checked
@@ -79,7 +90,7 @@ class PlateLayoutPage(QWidget):
     def _init_ui(self) -> None:
         """Initializes and lays out all UI components of the page."""
         main_layout = QHBoxLayout(self); main_layout.setContentsMargins(10, 10, 10, 10)
-        left_panel = QFrame(); left_panel.setMinimumWidth(250); left_panel.setMaximumWidth(290)
+        left_panel = QFrame()
         left_panel_layout = QVBoxLayout(left_panel)
         fmt = self.manager.get_plate_format()
         left_panel_layout.addWidget(QLabel("Plate Format"))
@@ -87,7 +98,14 @@ class PlateLayoutPage(QWidget):
         self._create_concentration_panel(left_panel_layout)
         counters_group = QGroupBox("Well Assignment Counters")
         self.counters_layout = QVBoxLayout(counters_group)
-        left_panel_layout.addWidget(counters_group); left_panel_layout.addStretch(); main_layout.addWidget(left_panel)
+        left_panel_layout.addWidget(counters_group); left_panel_layout.addStretch()
+        left_scroll = QScrollArea()
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        left_scroll.setMinimumWidth(275); left_scroll.setMaximumWidth(315)
+        left_scroll.setWidget(left_panel)
+        main_layout.addWidget(left_scroll)
         right_panel = QWidget()
         right_panel_layout = QVBoxLayout(right_panel)
         right_panel_layout.setContentsMargins(0, 0, 0, 0)
@@ -96,7 +114,7 @@ class PlateLayoutPage(QWidget):
         right_scroll.setWidgetResizable(True)
         right_scroll.setFrameShape(QFrame.NoFrame)
         right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        right_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        right_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
 
         inner_widget = QWidget()
         inner_layout = QVBoxLayout(inner_widget)
@@ -111,9 +129,9 @@ class PlateLayoutPage(QWidget):
             plate_view.wells_selected_for_painting.connect(self.paint_wells_multiple)
             self.plate_tabs.addTab(plate_view, f"Plate {i}"); self.plate_widgets[i] = plate_view
         inner_layout.addWidget(self.plate_tabs)
-        self._create_action_buttons(inner_layout)
         right_scroll.setWidget(inner_widget)
         right_panel_layout.addWidget(right_scroll)
+        self._create_action_buttons(right_panel_layout)
         main_layout.addWidget(right_panel, 1)
 
     def _create_concentration_panel(self, parent_layout: QVBoxLayout) -> None:
@@ -149,12 +167,14 @@ class PlateLayoutPage(QWidget):
 
     def _create_action_buttons(self, parent_layout: QVBoxLayout) -> None:
         """Creates the action buttons (Clear, Duplicate, Save) for the page."""
-        button_container = QWidget(); button_layout = QHBoxLayout(button_container)
-        button_layout.setContentsMargins(0, 10, 0, 0); button_layout.addStretch()
-        clear_btn = QPushButton("Clear Plate"); clear_btn.clicked.connect(self._clear_current_plate); button_layout.addWidget(clear_btn)
-        duplicate_btn = QPushButton("Duplicate Plate"); duplicate_btn.clicked.connect(self._duplicate_current_plate); button_layout.addWidget(duplicate_btn)
+        button_container = QWidget(); button_layout = QGridLayout(button_container)
+        button_layout.setContentsMargins(0, 10, 0, 0)
+        clear_btn = QPushButton("Clear Plate"); clear_btn.clicked.connect(self._clear_current_plate)
+        duplicate_btn = QPushButton("Duplicate Plate"); duplicate_btn.clicked.connect(self._duplicate_current_plate)
         save_btn = QPushButton("Save Layout"); save_btn.setObjectName("PrimaryButton"); save_btn.clicked.connect(self._save_layout)
-        button_layout.addWidget(save_btn); parent_layout.addWidget(button_container)
+        button_layout.addWidget(clear_btn, 0, 0); button_layout.addWidget(duplicate_btn, 0, 1)
+        button_layout.addWidget(save_btn, 1, 0, 1, 2)
+        parent_layout.addWidget(button_container)
 
     def _update_all_plate_views(self) -> None:
         """Refreshes all PlateWidgets to reflect the current temp_layout data."""

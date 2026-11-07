@@ -6,7 +6,9 @@ the required schema changes. Migrations are keyed by their target version
 number and run in order when the stored version is below the current version.
 """
 import datetime
+import glob
 import logging
+import os
 import sqlite3
 from typing import Callable
 
@@ -251,6 +253,10 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
 }
 
 
+class SchemaTooNewError(RuntimeError):
+    """The project was saved by a newer version of ZebraFET than this one."""
+
+
 class MigrationRunner:
     """
     Applies any pending schema migrations to a project database connection.
@@ -274,8 +280,17 @@ class MigrationRunner:
             # schema_version table doesn't exist yet (brand-new DB before first init)
             current = 0
 
-        if current >= CURRENT_SCHEMA_VERSION:
+        if current > CURRENT_SCHEMA_VERSION:
+            raise SchemaTooNewError(
+                f"This project was saved by a newer version of ZebraFET "
+                f"(project format {current}; this version reads up to "
+                f"{CURRENT_SCHEMA_VERSION}). Update ZebraFET to open it."
+            )
+        if current == CURRENT_SCHEMA_VERSION:
             return
+
+        if current > 0:
+            self._back_up(current)
 
         for version in range(current + 1, CURRENT_SCHEMA_VERSION + 1):
             if version in MIGRATIONS:
@@ -291,3 +306,24 @@ class MigrationRunner:
                 except Exception as e:
                     log.error(f"Migration to version {version} failed: {e}", exc_info=True)
                     raise
+
+    def _back_up(self, version: int) -> None:
+        """Copy the database beside itself before its format is upgraded.
+
+        Migrations cannot be undone, and an older ZebraFET cannot read the
+        result, so this copy is the only way back. Only the newest is kept.
+        """
+        db_file = next(
+            (row[2] for row in self._conn.execute("PRAGMA database_list") if row[1] == "main"),
+            "",
+        )
+        if not db_file:
+            return
+        for old in glob.glob(f"{db_file}.pre-migration-v*.bak"):
+            os.remove(old)
+        target = sqlite3.connect(f"{db_file}.pre-migration-v{version}.bak")
+        try:
+            self._conn.backup(target)
+        finally:
+            target.close()
+        log.info(f"Backed up project database before migrating from version {version}.")

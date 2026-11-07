@@ -20,6 +20,7 @@ from src.core.project_manager import ProjectManager
 from src.core.project_exporter import export_project, import_project, is_importable_archive
 from src.core.constants import STATUS_DEAD_EMBRYO, STATUS_LIVE_EMBRYO, STATUS_LIVE_HATCHED
 from src.database.registry import ProjectRegistry
+from src.database.migrations import SchemaTooNewError
 from src.database.schema import CURRENT_SCHEMA_VERSION
 
 
@@ -364,6 +365,57 @@ class TestImportRejectsUnsafeArchiveNames:
         assert os.path.basename(import_project(archive)) == "TestIO"
 
 
+class TestFailedImportAndExport:
+    def test_failed_import_leaves_no_folder_and_can_be_retried(self, tmp_path):
+        broken = str(tmp_path / "broken.zfet")
+        with zipfile.ZipFile(broken, "w") as zf:
+            zf.writestr("TestIO.db", b"not a database" * 100)
+        with pytest.raises(Exception):
+            import_project(broken)
+        assert not os.path.exists(os.path.join(utils.get_projects_base_dir(), "TestIO"))
+
+        m = _build_project(tmp_path)
+        good = str(tmp_path / "good.zfet")
+        try:
+            export_project(m, good)
+        finally:
+            m.close()
+        assert os.path.basename(import_project(good)) == "TestIO"
+
+    def test_failed_export_leaves_no_partial_archive(self, tmp_path, monkeypatch):
+        m = _build_project(tmp_path)
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+        archive = str(out_dir / "export.zfet")
+
+        def fail(self, *args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(zipfile.ZipFile, "write", fail)
+        try:
+            with pytest.raises(OSError):
+                export_project(m, archive)
+        finally:
+            m.close()
+        assert os.listdir(out_dir) == []
+
+    def test_failed_export_keeps_the_existing_archive(self, tmp_path, monkeypatch):
+        m = _build_project(tmp_path)
+        archive = tmp_path / "export.zfet"
+        archive.write_bytes(b"previous export")
+
+        def fail(self, *args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(zipfile.ZipFile, "write", fail)
+        try:
+            with pytest.raises(OSError):
+                export_project(m, str(archive))
+        finally:
+            m.close()
+        assert archive.read_bytes() == b"previous export"
+
+
 class TestAnalysisSettingsPersistence:
     """Model, Abbott and reference control materially change the reported LC50
     and NOEC, so re-deriving them from UI defaults on every launch made a saved
@@ -440,6 +492,49 @@ class TestAnalysisSettingsPersistence:
         # pending migration, so a later schema bump leaves the project current,
         # not at the version this migration introduced.
         assert version == CURRENT_SCHEMA_VERSION
+
+
+class TestMigrationSafety:
+    def _project_at_version(self, tmp_path, version):
+        path = str(tmp_path / "Safe")
+        m = ProjectManager.create_new(path, {"project_name": "Safe"})
+        db_path = m.db_path
+        m.close()
+        with sqlite3.connect(db_path) as conn:
+            conn.execute("UPDATE schema_version SET version = ?", (version,))
+        return path, db_path
+
+    def test_a_project_from_a_newer_version_is_refused(self, tmp_path):
+        path, db_path = self._project_at_version(tmp_path, CURRENT_SCHEMA_VERSION + 1)
+        with pytest.raises(SchemaTooNewError, match="Update ZebraFET"):
+            ProjectManager(path)
+        with sqlite3.connect(db_path) as conn:
+            stored = conn.execute("SELECT version FROM schema_version").fetchone()[0]
+        assert stored == CURRENT_SCHEMA_VERSION + 1
+
+    def test_a_backup_is_written_before_an_older_project_is_migrated(self, tmp_path):
+        path, db_path = self._project_at_version(tmp_path, CURRENT_SCHEMA_VERSION - 1)
+        m = ProjectManager(path)
+        m.close()
+
+        backup = f"{db_path}.pre-migration-v{CURRENT_SCHEMA_VERSION - 1}.bak"
+        assert os.path.isfile(backup)
+        with sqlite3.connect(backup) as conn:
+            stored = conn.execute("SELECT version FROM schema_version").fetchone()[0]
+        assert stored == CURRENT_SCHEMA_VERSION - 1
+
+    def test_only_the_newest_backup_is_kept(self, tmp_path):
+        path, db_path = self._project_at_version(tmp_path, CURRENT_SCHEMA_VERSION - 1)
+        stale = f"{db_path}.pre-migration-v3.bak"
+        with open(stale, "wb") as f:
+            f.write(b"old")
+        ProjectManager(path).close()
+        assert not os.path.exists(stale)
+
+    def test_a_current_project_is_not_backed_up(self, tmp_path):
+        path, db_path = self._project_at_version(tmp_path, CURRENT_SCHEMA_VERSION)
+        ProjectManager(path).close()
+        assert not any(name.endswith(".bak") for name in os.listdir(path))
 
 
 class TestLegacyFinalizedDayBackfill:

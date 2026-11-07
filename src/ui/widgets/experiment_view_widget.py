@@ -1,16 +1,17 @@
 # experiment_view_widget.py
+import html
 import logging
 from typing import List, Dict
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QTabWidget, QVBoxLayout,
                              QLabel, QPushButton, QDialog, QTextEdit, QMessageBox,
-                             QScrollArea, QLineEdit, QFormLayout, QDialogButtonBox)
-from PySide6.QtCore import Qt, QTimer
+                             QScrollArea, QLineEdit, QFormLayout, QDialogButtonBox, QSplitter)
+from PySide6.QtCore import Qt, QTimer, QByteArray
 from PySide6.QtGui import QKeyEvent, QIcon
 
 from src.core.project_manager import ProjectManager
 from src.ui.components import PlateWidget
 from src.ui.widgets.well_editor_widget import WellEditorWidget
-from src.core.utils import resource_path, create_icon, create_themed_icon
+from src.core.utils import resource_path, create_icon, create_themed_icon, app_settings
 from src.core.constants import (
     STATUS_LIVE_EMBRYO, STATUS_DEAD_EMBRYO, STATUS_LIVE_HATCHED,
     STATUS_DEAD_HATCHED, STATUS_ABSENT, LIVE_STATUSES, IRREVERSIBLE_STATUSES,
@@ -23,12 +24,15 @@ class ExperimentViewWidget(QWidget):
     Main widget for the experiment data entry view, showing plates for each day
     and the well editor panel. Includes logic for managing day completion.
     """
+    SPLITTER_KEY = "experiment/splitter"
+    MAX_INCONSISTENCIES_SHOWN = 12
+
     def __init__(self, manager: ProjectManager, parent=None):
         super().__init__(parent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.manager = manager
         self.well_editor = WellEditorWidget(self.manager)
-        self.well_editor.setMinimumWidth(200)
+        self.well_editor.setMinimumWidth(250)
         self.plate_widgets: Dict = {}
         self.day_widgets: Dict = {}
         #: Suppresses the tab-change handler while tabs are being added or swapped.
@@ -53,8 +57,20 @@ class ExperimentViewWidget(QWidget):
         main_layout = QHBoxLayout(container)
         
         self.day_tabs = QTabWidget()
-        main_layout.addWidget(self.day_tabs, 4)
-        main_layout.addWidget(self.well_editor, 1)
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.addWidget(self.day_tabs)
+        self.splitter.addWidget(self.well_editor)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setStretchFactor(0, 4)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([1000, 340])
+        saved = app_settings().value(self.SPLITTER_KEY)
+        if isinstance(saved, QByteArray):
+            self.splitter.restoreState(saved)
+        self.splitter.splitterMoved.connect(
+            lambda *_: app_settings().setValue(self.SPLITTER_KEY, self.splitter.saveState())
+        )
+        main_layout.addWidget(self.splitter)
         
         scroll_area.setWidget(container)
         outer_layout.addWidget(scroll_area)
@@ -220,8 +236,14 @@ class ExperimentViewWidget(QWidget):
 
             inconsistencies = self._check_inconsistencies(day)
             if inconsistencies:
+                shown = inconsistencies[:self.MAX_INCONSISTENCIES_SHOWN]
+                hidden = len(inconsistencies) - len(shown)
+                more = f"\n...and {hidden} more." if hidden else ""
                 QMessageBox.warning(self, "Inconsistent Data Found",
-                                    "The following inconsistencies must be corrected before finalizing:\n\n" + "\n".join(inconsistencies))
+                                    "The following inconsistencies must be corrected before finalizing. "
+                                    "A well that died on an earlier day must be dead (or absent) afterwards; "
+                                    "reopen that earlier day to correct it.\n\n"
+                                    + "\n".join(shown) + more)
                 return
 
             try:
@@ -428,9 +450,9 @@ class ExperimentViewWidget(QWidget):
                         sublethal = data.get("sublethal_conditions", [])
                         summary_lines.append(f"<b>Well {well_id}:</b> {status}")
                         if sublethal:
-                            summary_lines.append(f"&nbsp;&nbsp;- Conditions: <i>{', '.join(sublethal)}</i>")
+                            summary_lines.append(f"&nbsp;&nbsp;- Conditions: <i>{html.escape(', '.join(sublethal))}</i>")
                         if notes:
-                            summary_lines.append(f"&nbsp;&nbsp;- Notes: <i>{notes}</i>")
+                            summary_lines.append(f"&nbsp;&nbsp;- Notes: <i>{html.escape(notes)}</i>")
             
             if not observations_found:
                 summary_lines.append("<p><i>No notable observations recorded for this day.</i></p>")
@@ -503,8 +525,28 @@ class ExperimentViewWidget(QWidget):
         form.addRow("Notes:", fields["notes"])
         layout.addLayout(form)
 
+        measured = ("temperature", "dissolved_oxygen", "ph", "conductivity")
+        labels = {"temperature": "Temperature", "dissolved_oxygen": "Dissolved O₂",
+                  "ph": "pH", "conductivity": "Conductivity"}
+
+        def accept_if_valid():
+            for name in measured:
+                text = fields[name].text().strip()
+                if text and (not any(ch.isdigit() for ch in text) or text.startswith("-")):
+                    QMessageBox.warning(dialog, "Check the Measurements",
+                                        f"{labels[name]} must be a positive number, e.g. 26 or 7.4.")
+                    fields[name].setFocus()
+                    return
+            if (not any(f.text().strip() for f in fields.values()) and existing
+                    and QMessageBox.question(
+                        dialog, "Delete Measurements",
+                        f"Every field is empty. Delete the Day {day} measurements?",
+                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes):
+                return
+            dialog.accept()
+
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dialog.accept)
+        buttons.accepted.connect(accept_if_valid)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
 

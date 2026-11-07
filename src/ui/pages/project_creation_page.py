@@ -12,8 +12,9 @@ from PySide6.QtGui import QColor, QIntValidator, QBrush
 
 from src.ui.components import (FloatingLabelLineEdit, FlexibleDoubleValidator,
                                PlateFormatSelector, CollapsibleSection)
-from src.core.utils import resource_path
+from src.core.utils import resource_path, sanitize_project_name
 from src.core.constants import DEFAULT_SPECIES
+from src.ui.pages.group_table import rows_hold_entries
 
 class ProjectCreationPage(QWidget):
     """
@@ -132,10 +133,10 @@ class ProjectCreationPage(QWidget):
 
         grid.addWidget(self.controls_spin, 0, 0, 1, 2); grid.addWidget(self.concentrations_spin, 1, 0, 1, 2)
         grid.addWidget(self.solvents_spin, 2, 0, 1, 2); grid.addWidget(self.positive_controls_spin, 3, 0, 1, 2)
-        self.controls_spin.line_edit.textChanged.connect(self._update_table_structure)
-        self.concentrations_spin.line_edit.textChanged.connect(self._update_table_structure)
-        self.solvents_spin.line_edit.textChanged.connect(self._update_table_structure)
-        self.positive_controls_spin.line_edit.textChanged.connect(self._update_table_structure)
+        self.controls_spin.line_edit.editingFinished.connect(self._update_table_structure)
+        self.concentrations_spin.line_edit.editingFinished.connect(self._update_table_structure)
+        self.solvents_spin.line_edit.editingFinished.connect(self._update_table_structure)
+        self.positive_controls_spin.line_edit.editingFinished.connect(self._update_table_structure)
         self.positive_controls_spin.line_edit.textChanged.connect(self._on_positive_controls_changed)
 
         # Serial Dilution Calculator 
@@ -281,17 +282,36 @@ class ProjectCreationPage(QWidget):
             return float(text) if text else default
         except (ValueError, TypeError): return default
 
+    def _count_edits(self):
+        return (self.controls_spin, self.concentrations_spin,
+                self.solvents_spin, self.positive_controls_spin)
+
     def _update_table_structure(self) -> None:
         """
         Efficiently updates the table to match the required number of rows,
         adding or removing only as needed, and re-assigns IDs and types.
         """
-        self.table.blockSignals(True)
+        applied = getattr(self, "_applied_counts", None)
+        if applied is not None:
+            for edit, text in zip(self._count_edits(), applied):
+                if not edit.text().strip():
+                    edit.setText(text)
         num_controls = self._safe_get_int(self.controls_spin, 1)
         num_concentrations = self._safe_get_int(self.concentrations_spin, 0)
         num_solvents = self._safe_get_int(self.solvents_spin, 0)
         num_positive = self._safe_get_int(self.positive_controls_spin, 0)
         total_rows_needed = num_controls + num_concentrations + num_solvents + num_positive
+        if (applied is not None and total_rows_needed < self.table.rowCount()
+                and rows_hold_entries(self.table, total_rows_needed, self.DEFAULT_WELLS)):
+            reply = QMessageBox.question(
+                self, "Remove Groups",
+                "Reducing the number of groups removes rows that already have values.\n\nContinue?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if reply == QMessageBox.No:
+                for edit, text in zip(self._count_edits(), applied):
+                    edit.setText(text)
+                return
+        self.table.blockSignals(True)
 
         current_rows = self.table.rowCount()
 
@@ -324,6 +344,7 @@ class ProjectCreationPage(QWidget):
             self.table.cellWidget(row_cursor, 1).setText("Positive Control")
             row_cursor += 1
         
+        self._applied_counts = tuple(edit.text() for edit in self._count_edits())
         self.table.blockSignals(False); self._calculate_requirements(); self._validate_table_ids()
 
     def _disconnect_row_signals(self, row: int) -> None:
@@ -349,7 +370,7 @@ class ProjectCreationPage(QWidget):
         type_label = QLabel(item_type); type_label.setAlignment(Qt.AlignCenter)
         self.table.setCellWidget(row, 1, type_label)
 
-        conc_spinbox = QDoubleSpinBox(); conc_spinbox.setRange(0, 10000); conc_spinbox.setDecimals(2)
+        conc_spinbox = QDoubleSpinBox(); conc_spinbox.setRange(0, 10000); conc_spinbox.setDecimals(4)
         conc_spinbox.setMinimumWidth(90); conc_spinbox.setEnabled(True)
         if item_type == "Control":
             conc_spinbox.setValue(0.0); conc_spinbox.setEnabled(False)
@@ -521,6 +542,10 @@ class ProjectCreationPage(QWidget):
         if not self.name_input.text().strip():
             is_valid = False
             self._set_field_validity(self.name_input, False, "Project Name is required.")
+        elif not sanitize_project_name(self.name_input.text()):
+            is_valid = False
+            self._set_field_validity(self.name_input, False,
+                                     "Project Name must contain letters or digits and not end with a dot or space.")
         else:
             self._set_field_validity(self.name_input, True)
 
@@ -537,6 +562,24 @@ class ProjectCreationPage(QWidget):
             self._set_field_validity(self.substance_input, True)
             
         return is_valid
+
+    def _design_problem(self) -> str:
+        """The first reason the group table or plate setup cannot be created, or ""."""
+        if self._safe_get_int(self.days_input, 0) < 1:
+            return "Enter the number of days (at least 1)."
+        if self._safe_get_int(self.num_plates_spin, 0) < 1:
+            return "Enter the number of plates (at least 1)."
+        if self.table.rowCount() == 0:
+            return "Add at least one group before creating the project."
+        ids = [self.table.item(row, 0).text().strip() for row in range(self.table.rowCount())]
+        if "" in ids:
+            return "Every group needs an ID."
+        duplicated = sorted(i for i, n in Counter(ids).items() if n > 1)
+        if duplicated:
+            return f"Group IDs must be unique. Repeated: {', '.join(duplicated)}."
+        if self.min_plates_required == -1:
+            return "The 'per plate' groups alone fill a whole plate. Reduce their wells so replicates fit."
+        return ""
 
     def _row_color(self, row: int) -> str:
         """Group color for a row, read from the widget rather than its stylesheet.
@@ -556,7 +599,11 @@ class ProjectCreationPage(QWidget):
         if not self._validate_form():
             QMessageBox.warning(self, "Missing Information", "Please fill in all required fields before creating the project.")
             return
-        
+        problem = self._design_problem()
+        if problem:
+            QMessageBox.warning(self, "Check the Experimental Design", problem)
+            return
+
         substance_details = {
             "cas_number": self.cas_input.text(), "molecular_weight": self.mw_input.text(),
             "purity": self.purity_input.text(), "supplier": self.supplier_input.text(),

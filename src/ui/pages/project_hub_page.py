@@ -2,7 +2,6 @@
 import datetime
 import logging
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +14,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QPushButton, QLabel,
 from PySide6.QtCore import Qt, Signal, QObject, QThread, QTimer
 from PySide6.QtGui import QFont, QPixmap, QDragEnterEvent, QDropEvent, QResizeEvent
 
-from src.core.utils import resource_path, app_settings
+from src.core.utils import resource_path, app_settings, sanitize_project_name, tinted_pixmap
 from src.database.registry import ProjectRegistry
 from src.ui.typography import scaled_pt
 
@@ -89,8 +88,7 @@ class ActionCard(ClickableCard):
         icon_label = QLabel()
         full_icon_path = resource_path(icon_path)
         if os.path.exists(full_icon_path):
-            pixmap = QPixmap(full_icon_path)
-            icon_label.setPixmap(pixmap.scaled(48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            icon_label.setPixmap(tinted_pixmap(icon_path, 48))
         else:
             log.warning(f"Icon not found at path: {full_icon_path}")
         icon_label.setAlignment(Qt.AlignCenter)
@@ -424,6 +422,9 @@ class ProjectHubPage(QWidget):
     # Grid population
     # ------------------------------------------------------------------
 
+    def refresh_icons(self) -> None:
+        self.populate_project_grid()
+
     def populate_project_grid(self):
         if self._stretch_row >= 0:
             self.project_grid_layout.setRowStretch(self._stretch_row, 0)
@@ -675,7 +676,7 @@ class ProjectHubPage(QWidget):
         if not ok or not new_name.strip():
             return
 
-        sanitized = re.sub(r'[<>:"/\\|?*]', '_', new_name.strip())
+        sanitized = sanitize_project_name(new_name)
         if not sanitized:
             QMessageBox.warning(self, "Invalid Name", "Please enter a valid project name.")
             return

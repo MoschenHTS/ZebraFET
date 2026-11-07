@@ -118,3 +118,70 @@ class TestFinalizeCheckStillWorks:
 
     def test_day_one_has_nothing_to_compare_against(self, view):
         assert view._check_inconsistencies(1) == []
+
+
+def test_day_review_shows_notes_containing_angle_brackets(view, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QTextEdit
+
+    shown = []
+
+    def capture(dialog):
+        shown.append(dialog.findChild(QTextEdit).toPlainText())
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", capture)
+    view.manager.save_well_data(
+        day=1, plate_index=1, well_id="A1", status=STATUS_DEAD_EMBRYO,
+        sublethal_conditions=[], lethal_conditions=[], notes="dead at <3 hpf",
+    )
+    view._review_day(1)
+    assert "dead at <3 hpf" in shown[0]
+
+
+class TestWaterQualityDialog:
+    def _run(self, view, monkeypatch, entries):
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLineEdit, QMessageBox
+
+        warned = []
+        monkeypatch.setattr(QMessageBox, "warning", lambda *args: warned.append(args[2]))
+        monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Yes)
+
+        def fill_and_save(dialog):
+            edits = dialog.findChildren(QLineEdit)
+            for edit, text in zip(edits, entries):
+                edit.setText(text)
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Save).click()
+            return QDialog.DialogCode.Accepted if dialog.result() else QDialog.DialogCode.Rejected
+
+        monkeypatch.setattr(QDialog, "exec", fill_and_save)
+        view._edit_water_quality(1)
+        return warned
+
+    def test_text_that_is_not_a_number_is_refused(self, view, monkeypatch):
+        warned = self._run(view, monkeypatch, ["abc", "", "", "", ""])
+        assert warned and "Temperature" in warned[0]
+        assert view.manager.get_water_quality_log() == {}
+
+    def test_a_negative_value_is_refused(self, view, monkeypatch):
+        warned = self._run(view, monkeypatch, ["", "", "-7", "", ""])
+        assert warned and "pH" in warned[0]
+
+    def test_valid_measurements_are_saved(self, view, monkeypatch):
+        warned = self._run(view, monkeypatch, ["26.1", "92", "7.4", "", ""])
+        assert warned == []
+        assert view.manager.get_water_quality_log()[1]["temperature"] == "26.1"
+
+
+def test_finalize_lists_a_limited_number_of_inconsistencies(view, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    messages = [f"Well A{i} (Plate 1): Inconsistent state" for i in range(1, 31)]
+    monkeypatch.setattr(view, "_check_inconsistencies", lambda day: messages)
+    monkeypatch.setattr(view, "_is_day_complete", lambda day: day == 1)
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: shown.append(args[2]))
+
+    view._handle_finalize_button_click(2)
+
+    assert "A12 (Plate 1)" in shown[0] and "A13 (Plate 1)" not in shown[0]
+    assert "and 18 more" in shown[0]

@@ -154,13 +154,13 @@ class TestAnalysisQueryKeepsNamesWhole:
 
 class TestCustomConditionsReachTheStatistics:
     def test_a_custom_condition_is_an_endpoint(self, monkeypatch):
-        import tests.test_analysis_worker as taw
+        import test_analysis_worker as taw
         monkeypatch.setattr(taw, "MALFORMATIONS", "Curved notochord")
         stats = taw.run_worker()["sublethal_stats"]
         assert "Curved notochord" in str(stats)
 
     def test_a_legacy_name_with_a_comma_stays_one_endpoint(self, monkeypatch):
-        import tests.test_analysis_worker as taw
+        import test_analysis_worker as taw
         monkeypatch.setattr(taw, "MALFORMATIONS", "Tail, bent")
         stats = taw.run_worker()["sublethal_stats"]
         assert "Tail, bent" in str(stats)

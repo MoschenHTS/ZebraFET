@@ -34,10 +34,12 @@ class ReportSectionsDialog(QDialog):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(
+        intro = QLabel(
             "Choose the sections to include. Test validity and the lethal "
             "endpoints are always included."
-        ))
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)

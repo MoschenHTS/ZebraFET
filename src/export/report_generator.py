@@ -3,7 +3,7 @@ import os
 import logging
 import tempfile
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, Any, List, Tuple, Union, Optional
 
 import pandas as pd
@@ -74,6 +74,8 @@ class ReportGenerator:
         self.table_count: int = 0
         #: Set by generate_report; the raw-data CSV is written next to it.
         self._output_path: Optional[str] = None
+        #: Why the last generate_report call returned False.
+        self.last_error: str = ""
         #: Keys of works actually cited, populated as the methods text is built.
         self._cited: set = set()
         #: Top-level headings are numbered as they are emitted rather than
@@ -111,6 +113,7 @@ class ReportGenerator:
         """
         current_section = "Initialization"
         self._output_path = output_path
+        self.last_error = ""
         try:
             current_section = "Title Page"
             self._create_title_page()
@@ -135,6 +138,10 @@ class ReportGenerator:
             return True
         except Exception as e:
             log.error(f"Failed to generate report at section '{current_section}': {e}", exc_info=True)
+            if isinstance(e, PermissionError):
+                self.last_error = f"The report could not be saved. If it is open in Word, close it and try again.\n\n{e}"
+            else:
+                self.last_error = f"The report failed in the '{current_section}' section: {e}"
             return False
         finally:
             plt.close('all')
@@ -157,12 +164,15 @@ class ReportGenerator:
         p_author = self.document.add_paragraph(f"Principal Investigator: {author}")
         p_author.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
+        # Day N is read N * 24 h after the start date; the study is complete only
+        # once the analysed day is the test's last day.
+        date_label = "Date of Study Completion" if self._is_end_of_test() else "Date of Last Observation"
         try:
-            date_str = self.project_data.get("start_date")
-            report_date = datetime.fromisoformat(date_str).strftime('%B %d, %Y')
+            start = datetime.fromisoformat(self.project_data.get("start_date"))
+            report_date = (start + timedelta(days=self._analysis_day())).strftime('%B %d, %Y')
         except (ValueError, TypeError):
             report_date = "[Not specified]"
-        p_date = self.document.add_paragraph(f"Date of Study Completion: {report_date}")
+        p_date = self.document.add_paragraph(f"{date_label}: {report_date}")
         p_date.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
         generation_date = datetime.now().strftime('%B %d, %Y')
@@ -970,6 +980,8 @@ class ReportGenerator:
                 row_char = well_id[0]
                 col_num = int(well_id[1:])
                 row_idx = ord(row_char) - 64
+                if not (1 <= row_idx <= p_rows and 1 <= col_num <= p_cols):
+                    continue
                 conc = conc_map.get(group_id, {})
                 value = conc.get("value", "")
                 display = f"{group_id}\n{value} {conc_unit}".strip() if value != "" else group_id
@@ -1376,13 +1388,13 @@ class ReportGenerator:
         # well assigned; see biostatistics.evaluable_n.
         report_df["n_scored"] = evaluable_n(report_df)
         scored_denom = report_df["n_scored"].replace(0, float("nan"))
-        report_df["Mortality (%)"] = (report_df["dead"] / scored_denom * 100).fillna(0)
-        report_df["Hatched (%)"] = (report_df["hatched"] / scored_denom * 100).fillna(0)
+        report_df["Mortality (%)"] = report_df["dead"] / scored_denom * 100
+        report_df["Hatched (%)"] = report_df["hatched"] / scored_denom * 100
         # Malformation is expressed as a percentage of surviving (live) embryos.
         malf_denom = report_df["live"] if "live" in report_df.columns else report_df["total"]
         report_df["Malformed (%)"] = (
             report_df["malformed"] / malf_denom.replace(0, float("nan")) * 100
-        ).fillna(0)
+        )
 
         has_abbott = "mortality_abbott" in report_df.columns
         if has_abbott:
@@ -1410,7 +1422,10 @@ class ReportGenerator:
             row_cells = table.add_row().cells
             for i, (col_name, val) in enumerate(row.items()):
                 if isinstance(val, float) and '%' in report_df.columns[i]:
-                    row_cells[i].text = "" if pd.isna(val) else f"{val:.2f}"
+                    if pd.isna(val):
+                        row_cells[i].text = "" if col_name.startswith("Abbott") else "n/a"
+                    else:
+                        row_cells[i].text = f"{val:.2f}"
                 elif col_name == 'conc_value':
                     row_cells[i].text = f"{val:.4f}".rstrip('0').rstrip('.')
                 elif isinstance(val, (int, float)):

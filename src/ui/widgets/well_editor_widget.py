@@ -65,6 +65,7 @@ class WellEditorWidget(QWidget):
     HATCHED_STATES      = HATCHED_STATUSES
 
     PREDEFINED_SUBLETHAL = NON_LETHAL_ENDPOINTS
+    MAX_CONDITION_LENGTH = 60
     LETHAL_ENDPOINTS     = LETHAL_ENDPOINTS
 
     def __init__(self, manager: ProjectManager, parent: QWidget = None):
@@ -110,6 +111,7 @@ class WellEditorWidget(QWidget):
         editor_layout = QVBoxLayout(content_widget); editor_layout.setContentsMargins(15, 15, 15, 15); editor_layout.setSpacing(15)
         
         self.info_label = QLabel("Select a well to edit"); font = self.font(); font.setPointSizeF(scaled_pt(14)); font.setBold(True); self.info_label.setFont(font)
+        self.info_label.setWordWrap(True)
         editor_layout.addWidget(self.info_label)
 
         # Shown only while inspecting a finalized day; see set_active_well.
@@ -122,8 +124,9 @@ class WellEditorWidget(QWidget):
         self.status_group = QGroupBox("Main Status"); status_layout = QVBoxLayout(self.status_group)
         self.status_button_group = QButtonGroup(self); self.status_button_group.setExclusive(True)
         statuses = [self.STATUS_EMBRYO_ALIVE, self.STATUS_EMBRYO_DEAD, self.STATUS_HATCHED_ALIVE, self.STATUS_HATCHED_DEAD, self.STATUS_ABSENT]
-        for status in statuses:
+        for number, status in enumerate(statuses, start=1):
             btn = QPushButton(status); btn.setCheckable(True); btn.setObjectName("StatusButton")
+            btn.setToolTip(f"Press {number} to set this status.")
             self.status_button_group.addButton(btn); btn.toggled.connect(lambda checked, s=status: self._on_status_toggled(s, checked))
             status_layout.addWidget(btn); self.status_buttons[status] = btn
         editor_layout.addWidget(self.status_group)
@@ -136,7 +139,7 @@ class WellEditorWidget(QWidget):
         
         sublethal_group = QGroupBox("Sublethal Conditions"); self.sublethal_main_layout = QVBoxLayout(sublethal_group)
         self.sublethal_layout = QVBoxLayout(); self.sublethal_main_layout.addLayout(self.sublethal_layout)
-        add_new_layout = QHBoxLayout(); self.new_sublethal_input = QLineEdit(); self.new_sublethal_input.setPlaceholderText("Type new condition...")
+        add_new_layout = QHBoxLayout(); self.new_sublethal_input = QLineEdit(); self.new_sublethal_input.setPlaceholderText("Type new condition..."); self.new_sublethal_input.setMaxLength(self.MAX_CONDITION_LENGTH)
         self.new_sublethal_input.returnPressed.connect(self._add_new_sublethal_condition); self.add_sublethal_btn = QPushButton("+ Add")
         self.add_sublethal_btn.clicked.connect(self._add_new_sublethal_condition); add_new_layout.addWidget(self.new_sublethal_input); add_new_layout.addWidget(self.add_sublethal_btn)
         self.sublethal_main_layout.addLayout(add_new_layout)

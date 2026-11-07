@@ -141,6 +141,36 @@ def full_analysis():
 
 
 class TestReportGeneratorStructure:
+    def test_a_group_with_no_scored_embryos_is_not_reported_as_zero_percent(self, tmp_path, minimal_snapshot, full_analysis):
+        full_analysis["summary_df"] = pd.DataFrame([
+            {"conc_id": "ctrl", "conc_type": "Control", "conc_value": 0.0, "total": 4, "n_scored": 4, "live": 4, "dead": 0, "hatched": 2, "malformed": 0},
+            {"conc_id": "s1", "conc_type": "Substrate", "conc_value": 1.0, "total": 4, "n_scored": 0, "live": 0, "dead": 0, "hatched": 0, "malformed": 0},
+        ])
+        out = str(tmp_path / "report.docx")
+        assert ReportGenerator(minimal_snapshot, str(tmp_path), full_analysis).generate_report(out)
+        from docx import Document
+        s1_row = next(
+            [c.text for c in row.cells]
+            for table in Document(out).tables for row in table.rows
+            if row.cells[0].text == "s1" and len(row.cells) > 4
+        )
+        assert "n/a" in s1_row
+        assert "0.00" not in s1_row
+
+    def test_a_well_outside_the_plate_does_not_abort_the_report(self, tmp_path, minimal_snapshot, minimal_analysis):
+        minimal_snapshot["plate_layout"]["1"]["Z99"] = "ctrl"
+        out = str(tmp_path / "report.docx")
+        assert ReportGenerator(minimal_snapshot, str(tmp_path), minimal_analysis).generate_report(out)
+
+    def test_an_unwritable_destination_reports_the_reason(self, tmp_path, minimal_snapshot, minimal_analysis, monkeypatch):
+        def refuse(self, *args, **kwargs):
+            raise PermissionError(13, "Permission denied", "report.docx")
+
+        monkeypatch.setattr("docx.document.Document.save", refuse)
+        generator = ReportGenerator(minimal_snapshot, str(tmp_path), minimal_analysis)
+        assert not generator.generate_report(str(tmp_path / "report.docx"))
+        assert "open in Word" in generator.last_error
+
     def test_generate_report_returns_true(self, tmp_path, minimal_snapshot, minimal_analysis):
         out = str(tmp_path / "report.docx")
         assert ReportGenerator(minimal_snapshot, str(tmp_path), minimal_analysis).generate_report(out)

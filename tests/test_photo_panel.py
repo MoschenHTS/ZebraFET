@@ -173,3 +173,55 @@ class TestGallery:
                   if l.pixmap() is not None and not l.pixmap().isNull()]
         assert thumbs
         assert thumbs[0].contextMenuPolicy() == Qt.CustomContextMenu
+
+
+def _wait_for_import(panel, qapp):
+    for _ in range(500):
+        qapp.processEvents()
+        if panel.wells_table.isEnabled():
+            return
+    raise AssertionError("photo import did not finish")
+
+
+class TestSelectionSurvivesPhotoChanges:
+    """Repopulating the tree after an import or removal keeps the user's place."""
+
+    def _select_second_well(self, panel, qapp):
+        panel.wells_table.selectRow(1)
+        qapp.processEvents()
+        assert panel._selected_well() == (1, "A2")
+        return panel.suggestion_tree.currentItem().text(0)
+
+    def test_import_keeps_suggestion_well_and_gallery(self, panel, tmp_path, qapp):
+        suggestion = self._select_second_well(panel, qapp)
+
+        panel._import_photos([_image(tmp_path / "shot.png")], 1, "A2")
+        _wait_for_import(panel, qapp)
+
+        assert panel.suggestion_tree.currentItem().text(0) == suggestion
+        assert panel._selected_well() == (1, "A2")
+        assert panel.attach_btn.isEnabled()
+        assert panel.wells_table.item(1, 1).text() == "1"
+        thumbs = [l for l in panel.gallery_widget.findChildren(QLabel)
+                  if l.pixmap() is not None and not l.pixmap().isNull()]
+        assert len(thumbs) == 1
+
+    def test_removal_keeps_suggestion_and_well(self, panel, manager, tmp_path, qapp):
+        rel = manager.add_photo_to_well(1, 1, "A2", _image(tmp_path / "shot.png"))
+        suggestion = self._select_second_well(panel, qapp)
+
+        panel._remove_photo(manager.get_full_photo_path(rel))
+        qapp.processEvents()
+
+        assert panel.suggestion_tree.currentItem().text(0) == suggestion
+        assert panel._selected_well() == (1, "A2")
+        assert panel.wells_table.item(1, 1).text() == "—"
+
+    def test_a_vanished_suggestion_falls_back_cleanly(self, panel, qapp):
+        panel.suggestions = {}
+        panel._refresh_keeping_selection()
+        qapp.processEvents()
+
+        assert panel.suggestion_tree.currentItem() is None
+        assert panel.wells_table.rowCount() == 0
+        assert panel.suggestion_details_label.text() == "Select a suggestion from the list."

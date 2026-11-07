@@ -175,3 +175,46 @@ class TestAcceptGuards:
 
         assert any("3, 4" in t for t in prompts)
         assert populated_project.get_project_info()["num_days"] == 4
+
+
+class TestSaveFailure:
+    def test_a_failed_save_is_reported_and_keeps_the_dialog_open(self, app, populated_project, monkeypatch):
+        from PySide6.QtWidgets import QMessageBox
+
+        shown = []
+        monkeypatch.setattr(QMessageBox, "critical", lambda *args: shown.append(args[1]))
+
+        def refuse(**_fields):
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(populated_project, "update_test_conditions", refuse)
+        dialog = ProjectSettingsDialog(populated_project)
+        dialog.show()
+        dialog.accept()
+
+        assert shown == ["Settings Not Saved"]
+        assert dialog.isVisible()
+        dialog.close()
+
+
+class TestBlankFieldsStayBlank:
+    def test_saving_a_fresh_project_writes_no_invented_values(self, app, fresh_project):
+        dialog = ProjectSettingsDialog(fresh_project)
+        dialog.accept()
+
+        details = fresh_project.get_substance_details()
+        conditions = fresh_project.get_test_conditions()
+        assert details["purity"] == ""
+        assert details["positive_control_substance"] == ""
+        assert conditions["temperature"] == ""
+        assert conditions["dissolved_oxygen"] == ""
+
+    def test_a_stored_purity_survives_a_save(self, app, populated_project):
+        dialog = ProjectSettingsDialog(populated_project)
+        dialog.accept()
+        assert populated_project.get_substance_details()["purity"] == "98"
+
+    def test_a_decimal_comma_purity_is_read(self, app, fresh_project):
+        fresh_project.update_substance_details(purity="98,5")
+        dialog = ProjectSettingsDialog(fresh_project)
+        assert dialog.purity_input.value() == 98.5

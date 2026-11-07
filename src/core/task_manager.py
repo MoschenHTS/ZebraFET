@@ -19,7 +19,8 @@ Usage::
 """
 
 import logging
-from typing import Any, Callable, Dict
+import threading
+from typing import Any, Callable, Dict, Hashable, Optional
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
@@ -80,10 +81,15 @@ class TaskManager:
         #: signals have not yet been delivered, keyed by id().  See submit().
         self._in_flight: Dict[int, _WorkerSignals] = {}
         self._connections: Dict[int, Any] = {}
+        self._group_cond = threading.Condition()
+        self._group_pending: Dict[Hashable, int] = {}
 
-    def submit(self, fn: Callable, *args: Any, **kwargs: Any) -> Worker:
+    def submit(self, fn: Callable, *args: Any, group: Optional[Hashable] = None,
+               **kwargs: Any) -> Worker:
         """
         Schedule fn(*args, **kwargs) for execution in the thread pool.
+
+        A task submitted with a *group* can be waited for with wait_for_group().
 
         Returns the Worker so callers can connect to its signals before the
         pool picks it up (signals are connected synchronously before start).
@@ -102,6 +108,17 @@ class TaskManager:
         ownership of the QRunnable, so holding a Python reference to it past
         run() would keep it alive for the lifetime of the process.
         """
+        if group is not None:
+            with self._group_cond:
+                self._group_pending[group] = self._group_pending.get(group, 0) + 1
+            task = fn
+
+            def fn(*a: Any, **k: Any) -> Any:
+                try:
+                    return task(*a, **k)
+                finally:
+                    self._release_group(group)
+
         worker = Worker(fn, *args, **kwargs)
         key = id(worker.signals)
         self._in_flight[key] = worker.signals
@@ -115,6 +132,27 @@ class TaskManager:
         )
         self._pool.start(worker)
         return worker
+
+    def _release_group(self, group: Hashable) -> None:
+        with self._group_cond:
+            remaining = self._group_pending.get(group, 0) - 1
+            if remaining > 0:
+                self._group_pending[group] = remaining
+            else:
+                self._group_pending.pop(group, None)
+                self._group_cond.notify_all()
+
+    def wait_for_group(self, group: Hashable, timeout_ms: int = 10000) -> bool:
+        """Block until every task submitted with *group* has finished.
+
+        Returns False if the timeout elapsed first. Other tasks in the pool are
+        not waited for, so a project can be closed without stalling on unrelated
+        work such as the update check.
+        """
+        with self._group_cond:
+            return self._group_cond.wait_for(
+                lambda: group not in self._group_pending, timeout=timeout_ms / 1000
+            )
 
     def _retire(self, key: int) -> None:
         """Release a finished task's signals.  Runs on the main thread (queued)."""

@@ -14,6 +14,7 @@ from PySide6.QtCore import Qt, QObject, Signal, QThread
 from PySide6.QtGui import QResizeEvent
 
 from src.core.project_manager import ProjectManager
+from src.core.utils import sanitize_project_name
 from src.ui.components import SpinningIcon, LoadingOverlay
 from src.core.constants import (
     CONTROL_MODE_POOLED, CONTROL_MODE_NEGATIVE, CONTROL_MODE_SOLVENT,
@@ -38,6 +39,14 @@ def __getattr__(name: str):
 
 
 log = logging.getLogger(__name__)
+
+_retired_threads: set = set()
+
+
+def _retire(thread, worker=None) -> None:
+    entry = (thread, worker)
+    _retired_threads.add(entry)
+    thread.finished.connect(lambda: _retired_threads.discard(entry))
 
 
 class ResultsAnalysisWidget(QWidget):
@@ -75,14 +84,16 @@ class ResultsAnalysisWidget(QWidget):
         try:
             if self.analysis_thread is not None and self.analysis_thread.isRunning():
                 self.analysis_thread.quit()
-                self.analysis_thread.wait(2000)
+                if not self.analysis_thread.wait(2000):
+                    _retire(self.analysis_thread, self.analysis_worker)
         except RuntimeError:
             pass  # C++ object already deleted by deleteLater on finished signal
         self.analysis_thread = None
         try:
             if self.report_thread is not None and self.report_thread.isRunning():
                 self.report_thread.quit()
-                self.report_thread.wait(2000)
+                if not self.report_thread.wait(2000):
+                    _retire(self.report_thread, self.report_worker)
         except RuntimeError:
             pass
         self.report_thread = None
@@ -102,7 +113,6 @@ class ResultsAnalysisWidget(QWidget):
         main_layout = QVBoxLayout(self)
         self.control_layout = QHBoxLayout()
         self.day_selector = QComboBox()
-        self.day_selector.setMinimumWidth(150)
         num_days = self.manager.get_project_info().get("num_days", 1)
         for i in range(1, num_days + 1):
             self.day_selector.addItem(f"Day {i}", str(i))
@@ -133,8 +143,6 @@ class ResultsAnalysisWidget(QWidget):
         self.control_layout.addWidget(QLabel("Analysis Day:"))
         self.control_layout.addWidget(self.day_selector)
         self.control_layout.addStretch()
-        self.control_layout.addWidget(self.copy_fig_btn)
-        self.control_layout.addWidget(self.export_fig_btn)
         self.control_layout.addWidget(self.timeseries_btn)
         self.control_layout.addWidget(self.recalculate_btn)
         self.control_layout.addWidget(self.export_btn)
@@ -273,6 +281,7 @@ class ResultsAnalysisWidget(QWidget):
         _warning_font.setBold(True)
         self.invalid_test_label.setFont(_warning_font)
         self.invalid_test_label.setAlignment(Qt.AlignCenter)
+        self.invalid_test_label.setWordWrap(True)
         self.invalid_test_label.hide()
         left_side_layout.addWidget(self.invalid_test_label)
 
@@ -286,7 +295,7 @@ class ResultsAnalysisWidget(QWidget):
         self.unevaluable_label.setAlignment(Qt.AlignCenter)
         self.unevaluable_label.hide()
         left_side_layout.addWidget(self.unevaluable_label)
-        results_layout.addLayout(left_side_layout, 2)
+        results_layout.addLayout(left_side_layout, 3)
 
         self.plot_tabs = QTabWidget()
         self.plot_container_mortality = QWidget()
@@ -308,7 +317,14 @@ class ResultsAnalysisWidget(QWidget):
         self.plot_tabs.addTab(self.plot_container_fate, "Fate Composition")
         self.plot_tabs.addTab(self.plot_container_hatching, "Hatching Rate")
         self.plot_tabs.addTab(self.plot_container_malformation, "Malformation Profile")
-        results_layout.addWidget(self.plot_tabs, 3)
+        plot_side_layout = QVBoxLayout()
+        plot_side_layout.addWidget(self.plot_tabs)
+        figure_buttons = QHBoxLayout()
+        figure_buttons.addStretch()
+        figure_buttons.addWidget(self.copy_fig_btn)
+        figure_buttons.addWidget(self.export_fig_btn)
+        plot_side_layout.addLayout(figure_buttons)
+        results_layout.addLayout(plot_side_layout, 2)
 
         self.loading_overlay = LoadingOverlay(self)
         
@@ -340,6 +356,7 @@ class ResultsAnalysisWidget(QWidget):
             self.analysis_thread.quit()
             if not self.analysis_thread.wait(2000):
                 log.warning("Previous analysis thread did not stop within 2s; abandoning it.")
+                _retire(self.analysis_thread, self.analysis_worker)
         self.analysis_worker = None
         self.analysis_thread = None
 
@@ -416,6 +433,7 @@ class ResultsAnalysisWidget(QWidget):
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
         header = self.table.horizontalHeader()
+        header.setMinimumSectionSize(72)
         for i, name in enumerate(headers):
             stretch = ("%" in name) or (name == "Type")
             header.setSectionResizeMode(
@@ -510,7 +528,7 @@ class ResultsAnalysisWidget(QWidget):
         if fig is None:
             QMessageBox.information(self, "No Figure", "There is no figure in the current tab to export.")
             return
-        project_name = self.manager.get_project_name()
+        project_name = sanitize_project_name(self.manager.get_project_name()) or "project"
         default_name = f"{project_name}_{self._current_plot_name()}.png"
         reports_dir = os.path.join(self.manager.get_project_directory(), "reports")
         os.makedirs(reports_dir, exist_ok=True)
@@ -585,7 +603,7 @@ class ResultsAnalysisWidget(QWidget):
         if not target:
             return
 
-        project_name = self.manager.get_project_name()
+        project_name = sanitize_project_name(self.manager.get_project_name()) or "project"
         out_dir = os.path.join(
             target, f"FET_Analysis_{project_name}_{datetime.now().strftime('%Y-%m-%d')}"
         )
@@ -615,7 +633,7 @@ class ResultsAnalysisWidget(QWidget):
         df = self.analysis_results.get('full_df')
         if df is None or df.empty: return
 
-        default_filename = f"FET_RawData_{self.manager.get_project_name()}.xlsx"
+        default_filename = f"FET_RawData_{sanitize_project_name(self.manager.get_project_name()) or 'project'}.xlsx"
         file_path, _ = QFileDialog.getSaveFileName(
             self, "Save Raw Data", default_filename,
             "Excel workbook (*.xlsx);;CSV (*.csv)",
@@ -641,7 +659,7 @@ class ResultsAnalysisWidget(QWidget):
             return
         sections = picker.selected_sections()
 
-        project_name = self.manager.get_project_name()
+        project_name = sanitize_project_name(self.manager.get_project_name()) or "project"
         current_date = datetime.now().strftime('%Y-%m-%d')
         suggested_filename = f"FET_Report_{project_name}_{current_date}.docx"
 

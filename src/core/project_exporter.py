@@ -15,6 +15,8 @@ Legacy .zebravet archives are also accepted on import.
 """
 import logging
 import os
+import shutil
+import tempfile
 import zipfile
 
 log = logging.getLogger(__name__)
@@ -58,18 +60,25 @@ def export_project(manager, output_path: str) -> None:
     if result and result[0] != 0:
         log.warning(f"WAL checkpoint may be incomplete (result: {list(result)}). Export may miss recent writes.")
 
-    with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        # Add the SQLite database
-        zf.write(manager.db_path, arcname=f"{project_name}.db")
+    out_dir = os.path.dirname(os.path.abspath(output_path))
+    fd, tmp_path = tempfile.mkstemp(suffix=".part", dir=out_dir)
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(manager.db_path, arcname=f"{project_name}.db")
 
-        # Add photos (relative paths are preserved inside the archive)
-        photos_dir = os.path.join(project_dir, "photos")
-        if os.path.isdir(photos_dir):
-            for root, _dirs, files in os.walk(photos_dir):
-                for fname in files:
-                    full_path = os.path.join(root, fname)
-                    arcname = os.path.relpath(full_path, project_dir)
-                    zf.write(full_path, arcname=arcname)
+            photos_dir = os.path.join(project_dir, "photos")
+            if os.path.isdir(photos_dir):
+                for root, _dirs, files in os.walk(photos_dir):
+                    for fname in files:
+                        full_path = os.path.join(root, fname)
+                        arcname = os.path.relpath(full_path, project_dir)
+                        zf.write(full_path, arcname=arcname)
+        os.replace(tmp_path, output_path)
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
 
     log.info(f"Project '{project_name}' exported to: {output_path}")
 
@@ -125,15 +134,17 @@ def import_project(archive_path: str) -> str:
             if entry_path != real_target and not entry_path.startswith(real_target + os.sep):
                 raise ValueError(f"Archive contains an unsafe path: {info.filename!r}")
 
-        os.makedirs(project_dir, exist_ok=True)
-        zf.extractall(project_dir)
-
-    # Open ProjectManager to run any pending migrations and register in registry
-    manager = ProjectManager(project_dir)
-    try:
-        manager._sync_to_registry()
-    finally:
-        manager.close()
+        os.makedirs(project_dir)
+        try:
+            zf.extractall(project_dir)
+            manager = ProjectManager(project_dir)
+            try:
+                manager._sync_to_registry()
+            finally:
+                manager.close()
+        except BaseException:
+            shutil.rmtree(project_dir, ignore_errors=True)
+            raise
 
     log.info(f"Project '{project_name}' imported from '{archive_path}' to: {project_dir}")
     return project_dir

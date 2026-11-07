@@ -462,7 +462,8 @@ class DayDocumentationWidget(QWidget):
         """
         self._set_attach_enabled(False)
         worker = TaskManager.instance().submit(
-            self._copy_photos, list(source_paths), plate_idx, well_id
+            self._copy_photos, list(source_paths), plate_idx, well_id,
+            group=self.manager.project_dir,
         )
         worker.signals.result.connect(self._on_photos_imported)
         worker.signals.error.connect(self._on_photo_import_failed)
@@ -478,8 +479,43 @@ class DayDocumentationWidget(QWidget):
         if not self._alive:
             return
         self._set_attach_enabled(True)
-        self._populate_suggestion_tree()
-        self._update_gallery()
+        self._refresh_keeping_selection()
+
+    def _refresh_keeping_selection(self) -> None:
+        """Repopulate the tree after a photo change without losing the user's place.
+
+        Clearing the tree emits currentItemChanged(None), which would empty the
+        well table and the gallery, hiding the photo that was just attached.
+        """
+        key = self._suggestion_key(self.suggestion_tree.currentItem())
+        well = self._selected_well()
+        self.suggestion_tree.blockSignals(True)
+        try:
+            self._populate_suggestion_tree()
+            item = self._find_suggestion(key) if key is not None else None
+            if item is not None:
+                self.suggestion_tree.setCurrentItem(item)
+        finally:
+            self.suggestion_tree.blockSignals(False)
+        self._on_suggestion_selected(self.suggestion_tree.currentItem(), None)
+        if well is not None and well in self._wells:
+            self.wells_table.selectRow(self._wells.index(well))
+
+    @staticmethod
+    def _suggestion_key(item):
+        if item is None or not item.data(0, Qt.UserRole) or item.parent() is None:
+            return None
+        sugg = item.data(0, Qt.UserRole)
+        return (item.parent().text(0), sugg['type'], sugg['name'])
+
+    def _find_suggestion(self, key):
+        for i in range(self.suggestion_tree.topLevelItemCount()):
+            group = self.suggestion_tree.topLevelItem(i)
+            for j in range(group.childCount()):
+                child = group.child(j)
+                if self._suggestion_key(child) == key:
+                    return child
+        return None
 
     def _on_photo_import_failed(self, message: str):
         if not self._alive:
@@ -499,8 +535,7 @@ class DayDocumentationWidget(QWidget):
     def _remove_photo(self, photo_path: str):
         self._thumb_cache.pop(photo_path, None)
         self.manager.remove_photo_by_path(photo_path)
-        self._populate_suggestion_tree()
-        self._update_gallery()
+        self._refresh_keeping_selection()
 
 class PhotoAssistantWidget(QWidget):
     """ Main page for photo documentation, containing tabs for each day. """

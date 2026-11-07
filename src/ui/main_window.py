@@ -1,6 +1,5 @@
 # main_window.py
 import os
-import re
 import logging
 import shutil
 from typing import Optional
@@ -15,9 +14,10 @@ from PySide6.QtCore import (QSize, QPropertyAnimation, QEasingCurve, Qt,
 from PySide6.QtGui import (QIcon, QFont, QCloseEvent, QAction, QKeySequence,
                            QUndoStack, QDesktopServices)
 
-from src.core.utils import resource_path, get_projects_base_dir, set_icon_theme
+from src.core.utils import resource_path, get_projects_base_dir, set_icon_theme, sanitize_project_name, tinted_icon
 from src.ui.pages.project_hub_page import ProjectHubPage
 from src.core.project_manager import ProjectManager
+from src.core.task_manager import TaskManager
 from src.ui.dialogs.project_settings_dialog import ProjectSettingsDialog
 from src.ui.dialogs.about_dialog import AboutDialog
 from src.ui.theme_manager import ThemeManager
@@ -122,10 +122,26 @@ class MainWindow(QMainWindow):
         if self.load_thread is not None and self.load_thread.isRunning():
             self.load_thread.quit()
             self.load_thread.wait(3000)
-        if self.project_manager is not None:
-            self.project_manager.close()
+        self._close_project_manager()
         self._save_window_state()
         event.accept()
+
+    def _close_project_manager(self, manager: Optional[ProjectManager] = None) -> None:
+        """Close a project (default: the open one) once its background work has finished.
+
+        A photo import still writing to the project would otherwise lose its
+        connection mid-batch.
+        """
+        manager = manager or self.project_manager
+        if manager is None:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            if not TaskManager.instance().wait_for_group(manager.project_dir):
+                log.warning("Background tasks for the project did not finish before closing.")
+        finally:
+            QApplication.restoreOverrideCursor()
+        manager.close()
 
     def _init_ui(self):
         self.setMinimumSize(850, 600)
@@ -144,7 +160,7 @@ class MainWindow(QMainWindow):
 
         self.toggle_button = QPushButton()
         self.toggle_button.setObjectName("IconButton")
-        self.toggle_button.setIcon(QIcon(resource_path("resources/icons/align-justify.svg")))
+        self._set_themed_icon(self.toggle_button, "resources/icons/align-justify.svg")
         self.toggle_button.setCheckable(True)
         self.toggle_button.setChecked(True)
         self.toggle_button.clicked.connect(self.toggle_sidebar)
@@ -163,7 +179,7 @@ class MainWindow(QMainWindow):
 
         self.save_btn = QPushButton()
         self.save_btn.setObjectName("IconButton")
-        self.save_btn.setIcon(QIcon(resource_path("resources/icons/save.svg")))
+        self._set_themed_icon(self.save_btn, "resources/icons/save.svg")
         self.save_btn.setToolTip(
             "All changes are saved as you make them. Use this (Ctrl+S) to flush the "
             "database to disk before copying or backing up the project folder."
@@ -172,25 +188,25 @@ class MainWindow(QMainWindow):
 
         self.btn_export = QPushButton()
         self.btn_export.setObjectName("IconButton")
-        self.btn_export.setIcon(QIcon(resource_path("resources/icons/file-up.svg")))
+        self._set_themed_icon(self.btn_export, "resources/icons/file-up.svg")
         self.btn_export.setToolTip("Export Project (.zfet)")
         self.btn_export.clicked.connect(self._export_project)
 
         self.btn_settings = QPushButton()
         self.btn_settings.setObjectName("IconButton")
-        self.btn_settings.setIcon(QIcon(resource_path("resources/icons/settings.svg")))
+        self._set_themed_icon(self.btn_settings, "resources/icons/settings.svg")
         self.btn_settings.setToolTip("Project Settings")
         self.btn_settings.clicked.connect(self._open_project_settings)
 
         self.btn_theme = QPushButton()
         self.btn_theme.setObjectName("IconButton")
-        self.btn_theme.setIcon(QIcon(resource_path("resources/icons/moon.svg")))
+        self._set_themed_icon(self.btn_theme, "resources/icons/moon.svg")
         self.btn_theme.setToolTip("Toggle Theme")
         self.btn_theme.clicked.connect(self.toggle_theme)
 
         self.btn_about = QPushButton()
         self.btn_about.setObjectName("IconButton")
-        self.btn_about.setIcon(QIcon(resource_path("resources/icons/badge-question-mark.svg")))
+        self._set_themed_icon(self.btn_about, "resources/icons/badge-question-mark.svg")
         self.btn_about.setToolTip("Help and About")
         self.btn_about.clicked.connect(self.show_about_dialog)
 
@@ -539,6 +555,10 @@ class MainWindow(QMainWindow):
         if requires_reload:
             self._reload_project_pages()
 
+    def _set_themed_icon(self, button: QPushButton, icon_path: str) -> None:
+        button.setIcon(tinted_icon(icon_path))
+        button.setProperty("themed_icon", icon_path)
+
     def _create_nav_button(self, text: str, icon_path: str = "") -> QPushButton:
         button = QPushButton(text)
         button.setObjectName("NavButton")
@@ -548,7 +568,7 @@ class MainWindow(QMainWindow):
         # announce; the accessible name is set once and survives that.
         button.setAccessibleName(text)
         if icon_path:
-            button.setIcon(QIcon(resource_path(icon_path)))
+            self._set_themed_icon(button, icon_path)
             button.setIconSize(QSize(22, 22))
         self.nav_button_group.addButton(button)
         return button
@@ -614,7 +634,7 @@ class MainWindow(QMainWindow):
     def _update_theme_icon(self):
         current_theme = self.theme_manager.current_theme
         icon_name = "sun.svg" if current_theme == "dark" else "moon.svg"
-        self.btn_theme.setIcon(QIcon(resource_path(f"resources/icons/{icon_name}")))
+        self._set_themed_icon(self.btn_theme, f"resources/icons/{icon_name}")
 
     def toggle_theme(self):
         self.theme_manager.toggle_theme()
@@ -630,6 +650,12 @@ class MainWindow(QMainWindow):
         two-tone icons need rebuilding.
         """
         set_icon_theme(self.theme_manager.current_theme)
+        for button in self.findChildren(QPushButton):
+            icon_path = button.property("themed_icon")
+            if icon_path:
+                button.setIcon(tinted_icon(icon_path))
+        if getattr(self, "hub_page", None) is not None:
+            self.hub_page.refresh_icons()
         if getattr(self, "experiment_page", None) is not None:
             self.experiment_page.refresh_view()
         if getattr(self, "photo_assistant_page", None) is not None:
@@ -663,8 +689,7 @@ class MainWindow(QMainWindow):
             if hasattr(widget, 'shutdown'):
                 widget.shutdown()
             widget.deleteLater()
-        if self.project_manager is not None:
-            self.project_manager.close()
+        self._close_project_manager()
         self.project_manager = None
         self._update_project_actions()
         self.pages_widget.setCurrentWidget(self.hub_page)
@@ -709,10 +734,20 @@ class MainWindow(QMainWindow):
                 log.warning("Project creation cancelled by user due to permission error.")
                 return
 
-        sanitized_name = re.sub(r'[<>:"/\\|?*]', '_', project_name.strip())
+        sanitized_name = sanitize_project_name(project_name)
+        if not sanitized_name:
+            QMessageBox.warning(self, "Invalid Name",
+                                "The project name cannot be used as a folder name. "
+                                "Use letters or digits, and do not end it with a dot or space.")
+            return
         project_path = os.path.join(base_dir, sanitized_name)
 
         if os.path.exists(project_path):
+            if not os.path.isfile(os.path.join(project_path, f"{sanitized_name}.db")):
+                QMessageBox.critical(self, "Cannot Overwrite",
+                                     f"'{project_path}' exists but is not a ZebraFET project, "
+                                     "so it was left untouched. Choose another project name.")
+                return
             reply = QMessageBox.question(self, "Project Exists",
                                            f"A project named '{sanitized_name}' already exists.\n"
                                            "Do you want to overwrite it? All existing data will be lost.",
@@ -737,6 +772,9 @@ class MainWindow(QMainWindow):
 
     def open_archive(self, path: str):
         if not os.path.isfile(path):
+            return
+        if QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(500, lambda: self.open_archive(path))
             return
         self._show_hub_internal()
         self.hub_page._import_project(path)
@@ -855,6 +893,7 @@ class MainWindow(QMainWindow):
         self.setEnabled(True)
 
         self._cleanup_temp_pages()
+        previous = self.project_manager if self.project_manager is not manager else None
         self.project_manager = manager
         self._update_project_actions()
         
@@ -876,6 +915,9 @@ class MainWindow(QMainWindow):
             log.error(f"Error while setting up project pages: {e}", exc_info=True)
             QMessageBox.critical(self, "Error", f"An error occurred while opening the project view.")
             self._show_hub_internal()
+        finally:
+            if previous is not None:
+                self._close_project_manager(previous)
 
     def _reload_project_pages(self, is_new_project: bool = False):
         for btn, slot in self.active_connections.items():

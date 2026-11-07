@@ -37,6 +37,27 @@ def normalize_rel_path(path: str) -> str:
     return path.replace("\\", "/")
 
 
+_HIGH_DEPTH_MODES = ("I;16", "I;16B", "I;16L", "I;16N", "I", "F")
+
+
+def _photo_to_rgb(img):
+    """8-bit RGB copy of *img* for storage as JPEG.
+
+    Pillow's convert("RGB") clips high-bit-depth greyscale rather than scaling
+    it, so a 12- or 16-bit microscope TIFF came out almost entirely white. Those
+    modes are scaled linearly from 0 to the image's own maximum instead.
+    """
+    if img.mode not in _HIGH_DEPTH_MODES:
+        return img.convert("RGB")
+    from PIL import Image
+    # point() only scales the 32-bit integer and float modes.
+    wide = img if img.mode in ("I", "F") else img.convert("I")
+    hi = wide.getextrema()[1]
+    if not hi or hi <= 0:
+        return Image.new("RGB", img.size)
+    return wide.point(lambda v: v * (255.0 / hi)).convert("L").convert("RGB")
+
+
 class ProjectManager:
     """
     Manages all data operations for a single FET project backed by a SQLite
@@ -70,10 +91,15 @@ class ProjectManager:
         self._connections_lock = threading.Lock()
         self._cache_lock = threading.Lock()
         self._conc_map_cache: Optional[Dict[str, Any]] = None
-        initialize_project_db(self._conn)
-        MigrationRunner(self._conn).run()
-        self._ensure_subdirs()
-        self._backfill_legacy_finalized_days()
+        self._conc_map_generation = 0
+        try:
+            initialize_project_db(self._conn)
+            MigrationRunner(self._conn).run()
+            self._ensure_subdirs()
+            self._backfill_legacy_finalized_days()
+        except BaseException:
+            self.close()
+            raise
 
         log.info(f"ProjectManager ready for '{self._project_name}' at {self.db_path}")
 
@@ -407,11 +433,16 @@ class ProjectManager:
         cached = self._conc_map_cache
         if cached is not None:
             return cached
+        generation = self._conc_map_generation
         built = {c["id"]: c for c in self.get_concentrations()}
         with self._cache_lock:
-            if self._conc_map_cache is None:
+            if self._conc_map_cache is not None:
+                return self._conc_map_cache
+            # A build that started before set_concentrations committed holds the
+            # old rows and must not be cached.
+            if generation == self._conc_map_generation:
                 self._conc_map_cache = built
-            return self._conc_map_cache
+            return built
 
     def set_concentrations(
         self,
@@ -420,7 +451,6 @@ class ProjectManager:
         required_plates: int,
     ) -> None:
         """Replace all concentration groups and update the settings row."""
-        self._conc_map_cache = None
         new_ids = {c["id"] for c in concentrations}
         with self._conn:
             for i, c in enumerate(concentrations):
@@ -463,6 +493,9 @@ class ProjectManager:
                 """,
                 (required_embryos, required_plates),
             )
+        with self._cache_lock:
+            self._conc_map_cache = None
+            self._conc_map_generation += 1
 
     def get_concentration_settings(self) -> Dict[str, Any]:
         row = self._conn.execute(
@@ -739,11 +772,16 @@ class ProjectManager:
             day_photo_dir = os.path.join(self.project_dir, PHOTOS_SUBDIR, f"Day_{day}")
             os.makedirs(day_photo_dir, exist_ok=True)
 
-            unique_filename = f"{well_id}_Plate{plate_index}_{uuid.uuid4().hex[:8]}.jpg"
-            destination_path = os.path.join(day_photo_dir, unique_filename)
+            # Never reuse a name on disk: the cleanup below deletes the file it
+            # wrote, which must not be another photo's.
+            while True:
+                unique_filename = f"{well_id}_Plate{plate_index}_{uuid.uuid4().hex[:8]}.jpg"
+                destination_path = os.path.join(day_photo_dir, unique_filename)
+                if not os.path.exists(destination_path):
+                    break
 
             with Image.open(source_photo_path) as img:
-                rgb_img = img.convert("RGB")
+                rgb_img = _photo_to_rgb(img)
                 rgb_img.save(destination_path, "jpeg", quality=95)
 
             relative_path = normalize_rel_path(
@@ -751,14 +789,23 @@ class ProjectManager:
             )
             added_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-            with self._conn:
-                self._conn.execute(
-                    """
-                    INSERT INTO well_photos (day, plate_index, well_id, relative_path, added_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (day, plate_index, well_id, relative_path, added_at),
-                )
+            try:
+                with self._conn:
+                    self._conn.execute(
+                        """
+                        INSERT INTO well_photos (day, plate_index, well_id, relative_path, added_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (day, plate_index, well_id, relative_path, added_at),
+                    )
+            except Exception:
+                # A file with no row is never shown but still travels in every
+                # .zfet archive, which packs the whole photos folder.
+                try:
+                    os.remove(destination_path)
+                except OSError:
+                    pass
+                raise
 
             log.info(f"Photo added: {relative_path}")
             return relative_path

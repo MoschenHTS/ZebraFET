@@ -36,7 +36,7 @@ class UpdateAvailableDialog(QDialog):
 
         body = QLabel(
             f"You are running version {current_version}. A newer version has been "
-            f"released on GitHub.\n\n"
+            f"released on GitHub.<br><br>"
             f"Clicking <b>Update Now</b> will open the download page in your browser. "
             f"Download and run the new installer — your existing projects and settings "
             f"will be preserved."

@@ -1,3 +1,4 @@
+import http.client
 import json
 import logging
 import urllib.error
@@ -20,10 +21,16 @@ class UpdateInfo:
 
 
 def _parse_version(v: str) -> tuple[int, ...] | None:
+    if not isinstance(v, str):
+        return None
     try:
-        return tuple(int(x) for x in v.lstrip("v").split("."))
+        parts = tuple(int(x) for x in v.lstrip("v").split("."))
     except ValueError:
         return None
+    # "2.3" and "2.3.0" are the same release.
+    while len(parts) < 3:
+        parts += (0,)
+    return parts
 
 
 def check_for_update() -> UpdateInfo | None:
@@ -37,17 +44,20 @@ def check_for_update() -> UpdateInfo | None:
     try:
         with urllib.request.urlopen(req, timeout=NETWORK_TIMEOUT) as resp:
             data = json.loads(resp.read())
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, ValueError, OSError) as e:
         log.info(f"Update check skipped: {e}")
         return None
 
-    remote = _parse_version(data.get("tag_name", ""))
+    if not isinstance(data, dict):
+        return None
+
+    remote = _parse_version(data.get("tag_name"))
     local = _parse_version(APP_VERSION)
     if remote is None or local is None or remote <= local:
         return None
 
     return UpdateInfo(
         version=data["tag_name"].lstrip("v"),
-        release_url=data.get("html_url", ""),
-        release_notes=data.get("body", "") or "",
+        release_url=data.get("html_url") or "",
+        release_notes=data.get("body") or "",
     )

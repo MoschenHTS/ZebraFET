@@ -1,4 +1,5 @@
 # project_settings_dialog.py
+import logging
 from typing import Dict, Any
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QPushButton,
                              QScrollArea, QWidget, QGridLayout, QGroupBox,
@@ -11,6 +12,8 @@ from PySide6.QtGui import QCloseEvent
 from src.core.project_manager import ProjectManager
 from src.ui.components import CollapsibleSection
 from src.core.constants import DEFAULT_SPECIES
+
+log = logging.getLogger(__name__)
 
 class ProjectSettingsDialog(QDialog):
     """
@@ -92,7 +95,7 @@ class ProjectSettingsDialog(QDialog):
         self.substance_input = QLineEdit(); self.substance_input.setToolTip("Common name of the test substance.")
         self.cas_input = QLineEdit(); self.cas_input.setToolTip("CAS Registry Number of the substance.")
         self.mw_input = QLineEdit(); self.mw_input.setToolTip("Molecular Weight (e.g., g/mol).")
-        self.purity_input = QDoubleSpinBox(); self.purity_input.setToolTip("Purity of the substance in percent."); self.purity_input.setRange(0, 100); self.purity_input.setSuffix(" %")
+        self.purity_input = QDoubleSpinBox(); self.purity_input.setToolTip("Purity of the substance in percent."); self.purity_input.setRange(0, 100); self.purity_input.setSuffix(" %"); self.purity_input.setSpecialValueText("Not specified")
         self.supplier_input = QLineEdit(); self.supplier_input.setToolTip("Supplier or manufacturer of the substance.")
         self.appearance_input = QLineEdit(); self.appearance_input.setToolTip("Physical appearance of the substance (e.g., 'White crystalline powder').")
         self.solubility_input = QLineEdit(); self.solubility_input.setToolTip("Solubility in water (e.g., '10 mg/L at 20°C').")
@@ -223,7 +226,7 @@ class ProjectSettingsDialog(QDialog):
             "substance": self.substance_input.text(),
             "substance_details": {
                 "cas_number": self.cas_input.text(), "molecular_weight": self.mw_input.text(),
-                "purity": self.purity_input.value(), "supplier": self.supplier_input.text(),
+                "purity": f"{self.purity_input.value():g}" if self.purity_input.value() else "", "supplier": self.supplier_input.text(),
                 "physical_appearance": self.appearance_input.text(), "water_solubility": self.solubility_input.text(),
                 "iupac_name": self.iupac_input.text(), "solvent_used": self.solvent_used_input.text(),
                 "positive_control_substance": self.positive_control_substance_input.text()
@@ -270,17 +273,18 @@ class ProjectSettingsDialog(QDialog):
         self.mw_input.setText(substance_details.get("molecular_weight", ""))
         
         # Safely set purity
-        purity_value = substance_details.get("purity", 99.0)
-        if purity_value == "" or purity_value is None:
-            purity_value = 99.0
-        self.purity_input.setValue(float(purity_value))
+        try:
+            purity_value = float(str(substance_details.get("purity") or "").replace(",", ".", 1))
+        except ValueError:
+            purity_value = 0.0
+        self.purity_input.setValue(purity_value)
 
         self.supplier_input.setText(substance_details.get("supplier", ""))
         self.appearance_input.setText(substance_details.get("physical_appearance", ""))
         self.solubility_input.setText(substance_details.get("water_solubility", ""))
         self.iupac_input.setText(substance_details.get("iupac_name", ""))
         self.solvent_used_input.setText(substance_details.get("solvent_used", ""))
-        self.positive_control_substance_input.setText(substance_details.get("positive_control_substance", "3,4-dichloroaniline"))
+        self.positive_control_substance_input.setText(substance_details.get("positive_control_substance", ""))
         
         # Test Conditions
         test_conditions = self._stored["test_conditions"]
@@ -288,8 +292,8 @@ class ProjectSettingsDialog(QDialog):
         self.ph_input.setText(test_conditions.get("ph", ""))
         self.hardness_input.setText(test_conditions.get("hardness", ""))
         self.conductivity_input.setText(test_conditions.get("conductivity", ""))
-        self.temperature_input.setText(test_conditions.get("temperature", "26 ± 1 °C"))
-        self.oxygen_input.setText(test_conditions.get("dissolved_oxygen", "> 60% saturation"))
+        self.temperature_input.setText(test_conditions.get("temperature", ""))
+        self.oxygen_input.setText(test_conditions.get("dissolved_oxygen", ""))
         self.photoperiod_input.setText(test_conditions.get("photoperiod", ""))
         self.fertilization_input.setText(test_conditions.get("fertilization_rate", ""))
 
@@ -347,19 +351,26 @@ class ProjectSettingsDialog(QDialog):
             if reply == QMessageBox.No:
                 return
 
-        self.manager.update_project_info(
-            project_name=current_data["project_name"],
-            main_researcher=current_data["user"],
-            concentration_unit=current_data["concentration_unit"],
-            start_date=current_data["start_date"],
-            num_days=current_data["num_days"],
-            substance=current_data["substance"],
-            report_notes=current_data["report_notes"],
-        )
-        self.manager.update_substance_details(**current_data["substance_details"])
-        self.manager.update_test_conditions(**current_data["test_conditions"])
-        self.manager.update_test_organisms(**current_data["test_organisms"])
-        self.manager.update_methodology(**current_data["methodology"])
+        try:
+            self.manager.update_project_info(
+                project_name=current_data["project_name"],
+                main_researcher=current_data["user"],
+                concentration_unit=current_data["concentration_unit"],
+                start_date=current_data["start_date"],
+                num_days=current_data["num_days"],
+                substance=current_data["substance"],
+                report_notes=current_data["report_notes"],
+            )
+            self.manager.update_substance_details(**current_data["substance_details"])
+            self.manager.update_test_conditions(**current_data["test_conditions"])
+            self.manager.update_test_organisms(**current_data["test_organisms"])
+            self.manager.update_methodology(**current_data["methodology"])
+        except Exception as e:
+            log.error(f"Saving project settings failed: {e}", exc_info=True)
+            QMessageBox.critical(self, "Settings Not Saved",
+                                 f"The settings could not be saved:\n{e}\n\n"
+                                 "Some sections may have been saved before the error.")
+            return
 
         self.settings_saved.emit(is_critical_change)
         super().accept()

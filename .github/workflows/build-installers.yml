@@ -162,41 +162,40 @@ jobs:
 
             ## What's New
 
-            **Statistics**
-            - LC50 time-series: the LC50 refitted at every daily timepoint, so potency can be read against exposure duration rather than at one time only.
-            - Trimmed Spearman-Karber LC50, a distribution-free estimate reported alongside the fitted one — and in its place when the curve does not converge.
-            - Holm-Bonferroni is now the default NOEC/LOEC correction; it controls the same family-wise error rate as Bonferroni while detecting effects Bonferroni can miss. Bonferroni remains selectable for protocols that specify it.
-            - Sublethal (teratogenic) endpoint analysis: each morphological endpoint tested against the control with false-discovery-rate control, plus a sublethal NOEC/LOEC.
-            - Teratogenic Index (LC50 / malformation EC50) to separate selective developmental toxicity from general lethality.
-            - Odds ratios and Wilson score 95% confidence intervals on all group proportions, shown as error bars and reported in tables.
-            - Choose the reference control — pooled, negative only, or solvent only. The negative and solvent controls are tested against each other on every analysis and the result is shown next to the selector.
-            - Groups are weighted by their binomial variance, so a concentration scored in few embryos no longer pulls the curve as hard as one scored in many.
+            **Export and projects**
+            - Excel workbook export of the analysis tables and the raw data, one sheet per table, with numbers kept as numbers. The CSV exports remain.
+            - Search and sort the projects hub, and relink a project whose folder was moved.
+            - A project saved by a newer version of ZebraFET is refused with a clear message instead of being opened. Before a project is upgraded to a new format, a backup copy is saved beside it.
+            - A failed import no longer leaves a half-extracted project folder, and a failed export no longer leaves a truncated archive or replaces a good one.
+            - Closing a project or quitting while photos are still being imported now waits for the import to finish.
+            - A project name such as `.` or `..` is refused; it could previously offer to delete the projects folder.
 
-            **Recording and reporting**
-            - Undo and redo for well scoring and plate layout changes.
-            - Export the completed analysis as CSV tables — per-group summary, endpoints, sublethal tests, effect sizes and the LC50 time-series — ready for a statistics package or a manuscript table.
-            - Choose which sections the Word report includes.
-            - Per-day water-quality log (temperature, dissolved oxygen, pH, conductivity) with OECD TG 236 checks.
-            - Three new figures: mortality time-course, fate composition and the LC50 time-series.
-            - Export any figure as PNG, SVG or PDF at 600 dpi, or copy it to the clipboard.
-            - Model, Abbott's correction and reference control are now saved with the project instead of resetting each session.
+            **Scoring**
+            - Inconsistency warnings on the plate appear as soon as a well is edited and clear when it is corrected, instead of only when a day is finalized.
+            - Custom sublethal conditions are remembered on this computer, and a condition containing a comma is no longer split into two.
+            - In new projects, sublethal findings carry forward to later days the way statuses do.
 
-            **OECD TG 236 conformance**
-            - Test validity is now assessed against every §9 criterion the recorded data supports: batch fertilization rate (≥ 70%), control survival, control hatching rate (≥ 80%), positive-control sensitivity (≥ 30%), temperature and dissolved oxygen. Previously an unqualified verdict was drawn from control mortality alone, which passed tests failing on other criteria.
-            - New fields for the batch fertilization rate and the test species, both required by the §42 report contents. Existing projects gain them automatically on first open; the fertilization rate is optional and blank simply omits the criterion.
-            - The report states the highest concentration causing no mortality and the lowest causing 100% mortality (§42), in the document and in the CSV export.
-            - Plates whose internal dilution-water control lost more than one embryo are flagged against §23. Nothing is excluded — the report names the plate and states what rejecting it would cost, leaving the decision to the operator.
+            **Photos**
+            - 12- and 16-bit greyscale microscope images are stored with correct brightness.
+            - Attaching or removing a photo no longer clears the photo panel, and a photo that fails to save leaves no stray file behind.
 
-            **Corrections**
-            - The LC50 was previously taken from the fitted curve's inflection point. For a curve with a free upper asymptote that quantity is the relative EC50, not the concentration lethal to half the embryos, and the two can differ substantially — by 18.9% on one of the validation datasets. The LC50 is now obtained by inverting the curve for 50% absolute mortality, and reported as not reached where the curve never crosses 50%. Fits with both asymptotes fixed at 0 and 100% are unaffected, and the estimate is now checked against the R package drc 3.0.1 in the test suite.
-            - The Teratogenic Index threshold for selective developmental toxicity is TI ≥ 2 rather than TI ≥ 1, following Selderslaghs et al.
-            - Trimmed Spearman-Karber interpolates the trimmed range and carries the (1 − 2a)⁻² variance factor introduced by trimming, per Hamilton et al.; intervals were previously reported too narrow.
-            - Mortality is calculated over the embryos actually scored rather than the wells assigned.
-            - Further correctness fixes across the analysis, the figures and the report.
+            **Report**
+            - The title-page date is the start date plus the analysed day, labelled "Date of Last Observation" when the analysis stops before the last day.
+            - The Materials and Methods text no longer states things the project does not contain.
+            - Groups with no scored embryo show "n/a" in the report table and the figures.
+            - A report that cannot be saved because it is open in Word says so (Windows).
+
+            **Interface**
+            - Start-up and project opening are faster.
+            - Icons are more visible on the dark theme.
+            - The experiment view has a draggable divider between the plates and the well editor, which is remembered. The plate layout page scrolls when there are many groups, and the Results page no longer clips its toolbar.
+            - Concentration spin boxes keep four decimals.
+            - Project Settings leaves purity, positive control, temperature and oxygen blank until you fill them in, instead of saving values you did not enter.
+            - Clearing a group-count field no longer discards the concentrations already entered, and reducing the groups over filled rows asks first.
+            - Opening a project file from Finder while a dialog is open waits for the dialog (macOS).
+            - Switching project or closing during a long analysis or report no longer risks a crash.
 
             ### Upgrading
             Download and run the installer for your platform. Your existing projects and settings are preserved — projects from earlier versions migrate automatically on first open.
 
-            Note: because of the corrections above, re-analysing a project created under 2.1.x may produce different values. Where a model with a free upper asymptote was selected, the LC50 in particular may change by more than a rounding margin.
-          files: installers/**/*
-          fail_on_unmatched_files: true
+            Note: a project opened in 2.3.0 is upgraded to a new format and cannot be opened again by 2.2.x.

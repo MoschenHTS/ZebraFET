@@ -1,5 +1,6 @@
 # utils.py
 import os
+import re
 import sys
 import logging
 
@@ -74,6 +75,37 @@ def create_icon(icon_name: str):
     if icon_name not in _icon_cache:
         _icon_cache[icon_name] = QIcon(resource_path(f"resources/icons/{icon_name}"))
     return _icon_cache[icon_name]
+
+
+_ICON_STROKE_FOR_THEME = {"dark": "#e6e6e6"}
+_tinted_cache: dict = {}
+
+
+def tinted_pixmap(rel_path: str, size: int = 48):
+    from PySide6.QtCore import QByteArray, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+    from PySide6.QtSvg import QSvgRenderer
+    key = (rel_path, size, _active_icon_theme)
+    if key not in _tinted_cache:
+        with open(resource_path(rel_path), "r", encoding="utf-8") as f:
+            svg = f.read()
+        stroke = _ICON_STROKE_FOR_THEME.get(_active_icon_theme, "#000000")
+        renderer = QSvgRenderer(QByteArray(svg.replace("currentColor", stroke).encode("utf-8")))
+        scale = 2
+        image = QImage(size * scale, size * scale, QImage.Format_ARGB32_Premultiplied)
+        image.fill(QColor(0, 0, 0, 0))
+        painter = QPainter(image)
+        renderer.render(painter)
+        painter.end()
+        pixmap = QPixmap.fromImage(image)
+        pixmap.setDevicePixelRatio(scale)
+        _tinted_cache[key] = pixmap
+    return _tinted_cache[key]
+
+
+def tinted_icon(rel_path: str):
+    from PySide6.QtGui import QIcon
+    return QIcon(tinted_pixmap(rel_path, 48))
 
 
 def create_themed_icon(base_name: str):
@@ -192,10 +224,12 @@ def _get_base_data_dir() -> str:
     settings = app_settings()
     custom = settings.value("setup/data_dir", "")
     if custom:
+        custom = os.path.normpath(custom)
         parent = os.path.dirname(custom) or custom
         if os.path.isdir(parent):
             os.makedirs(custom, exist_ok=True)
             return custom
+        log.warning(f"Configured data directory '{custom}' is unavailable; using the default.")
 
     # OS default
     app_name = "ZebraFET"
@@ -236,3 +270,12 @@ def get_projects_base_dir() -> str:
             f"Failed to create the directory '{projects_path}'. "
             "Please check your system's permissions."
         )
+
+
+def sanitize_project_name(name: str) -> str:
+    """Folder name for a project, or "" when nothing usable remains.
+
+    Trailing dots and spaces are dropped because Windows ignores them, which
+    would turn "." or ".." into the projects folder itself or its parent.
+    """
+    return re.sub(r'[<>:"/\\|?*]', '_', name.strip()).rstrip(" .")

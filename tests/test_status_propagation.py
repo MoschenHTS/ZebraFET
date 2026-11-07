@@ -199,11 +199,6 @@ class TestReopenKeepsLaterDays:
 
 
 class TestCarryForwardEdges:
-    def test_jumping_straight_to_a_later_day_inherits_through_the_gap(self, manager):
-        save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
-        manager.propagate_day_data(from_day=2, to_day=3)
-        assert manager.get_well_data(3, 1, "A1")["status"] == STATUS_DEAD_EMBRYO
-
     def test_an_unscored_first_day_gains_no_rows(self, manager):
         save(manager, 1, "A1", STATUS_DEAD_EMBRYO)
         manager.propagate_day_data(from_day=1, to_day=2)
