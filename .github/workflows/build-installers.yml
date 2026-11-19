@@ -199,3 +199,5 @@ jobs:
             Download and run the installer for your platform. Your existing projects and settings are preserved — projects from earlier versions migrate automatically on first open.
 
             Note: a project opened in 2.3.0 is upgraded to a new format and cannot be opened again by 2.2.x.
+          files: installers/**/*
+          fail_on_unmatched_files: true
