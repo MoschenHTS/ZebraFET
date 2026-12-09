@@ -64,7 +64,18 @@ On first launch, a setup wizard guides you through choosing a data directory. Fr
 5. Run the analysis to compute LC50, NOEC/LOEC, sublethal endpoints, and OECD validity criteria — choosing which control the dose groups are compared against.
 6. Export a formatted Word report (choosing which sections to include), the analysis as an Excel workbook and CSV tables, or individual figures as PNG, SVG or PDF.
 
-The full User Manual is available inside the app under **Help → About → User Guide**.
+The full User Manual is available inside the app under **Help → User Guide**.
+
+An example project, a published zebrafish embryo toxicity dataset, is in [examples/](examples/). To open it, use
+**File → Import → Project Archive (.zfet)...**. [docs/statistics.md](docs/statistics.md) describes the
+statistical methods and shows how to run them from Python without the interface.
+
+---
+
+## Support and contributing
+
+Report bugs and ask questions through [GitHub Issues](https://github.com/MoschenHTS/ZebraFET/issues).
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up a development copy, run the tests and propose changes.
 
 ---
 
