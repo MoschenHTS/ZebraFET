@@ -1,5 +1,5 @@
 ---
-title: 'ZebraFET: a desktop application for scoring, analysing and reporting the zebrafish embryo acute toxicity test (OECD TG 236)'
+title: 'ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)'
 tags:
   - Python
   - ecotoxicology
