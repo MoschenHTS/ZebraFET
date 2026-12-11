@@ -142,7 +142,8 @@ fixed, so repeated runs give the same interval.
 
 The binomial resampling applies Abbott's correction using `control_counts`. If your
 points are **not** Abbott-corrected and the control has deaths, pass
-`control_counts=(0, n_control)`, so that the interval matches the estimate.
+`control_counts=(0, n_control)`, so that the interval matches the estimate. The
+application does this whenever Abbott's correction is switched off.
 
 ### Abbott's correction
 

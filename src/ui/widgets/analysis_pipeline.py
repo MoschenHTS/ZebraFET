@@ -485,6 +485,10 @@ class AnalysisWorker(QObject):
         ]
         ctrl = select_control_rows(statistical_df, self.control_mode)
         control_counts = (int(ctrl["dead"].sum()), int(evaluable_n(ctrl).sum()))
+        if not abbott_on:
+            # The fit is on raw mortality, so the bootstrap must not subtract
+            # control deaths from its resamples either.
+            control_counts = (0, control_counts[1])
 
         return (summary_df, statistical_df, plot_data, count_data,
                 control_counts, abbott_on, control_pct)

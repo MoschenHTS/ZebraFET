@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use ZebraFET in your research, please cite it using the metadata below."
 type: software
 title: "ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)"
-version: "2.3.0"
-date-released: "2026-11-07"
+version: "2.3.1"
+date-released: "2026-12-11"
 doi: "10.5281/zenodo.20183712"
 identifiers:
   - type: other
