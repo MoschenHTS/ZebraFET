@@ -6,7 +6,7 @@ regenerate the PDF after every edit.
 
 # ZebraFET User Guide
 
-**Software version 2.3.0 — guideline: OECD Test Guideline 236 (2025 edition)**
+**Software version 2.3.1 — guideline: OECD Test Guideline 236 (2025 edition)**
 
 This guide follows a Fish Embryo Acute Toxicity (FET) test from the first
 concentration calculation to the finished report. Each section covers one stage

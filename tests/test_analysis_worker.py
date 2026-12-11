@@ -192,6 +192,26 @@ class TestAbbottCorrection:
         assert results["abbott_applied"] is False
         assert results["lc50_results"].get("bootstrap_method") == "rigorous"
 
+    def test_interval_ignores_control_deaths_when_abbott_is_off(self):
+        """With Abbott's correction off the fit is on raw mortality, so the interval
+        must be too. The binomial bootstrap used to re-apply the correction to
+        every resample whenever the control had deaths, giving an interval for a
+        different quantity than the reported LC50."""
+        def interval(control_deaths):
+            design = [("CTRL", "Control", 0.0, [0, 0, 0, control_deaths])] + STANDARD_DESIGN[1:]
+            res = run_worker(design, abbott=False, mode="auto")["lc50_results"]
+            return res["ci_low"], res["ci_high"]
+
+        assert interval(1) == interval(0)
+
+    def test_interval_follows_control_deaths_when_abbott_is_on(self):
+        def interval(control_deaths):
+            design = [("CTRL", "Control", 0.0, [0, 0, 0, control_deaths])] + STANDARD_DESIGN[1:]
+            res = run_worker(design, abbott=True, mode="auto")["lc50_results"]
+            return res["ci_low"], res["ci_high"]
+
+        assert interval(1) != interval(0)
+
 
 class TestReferenceControlSelection:
     """The reference control is the operator's choice and must reach every stage."""

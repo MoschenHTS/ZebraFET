@@ -5,7 +5,7 @@ All modules should import from here. No project-level imports are made from
 this file so it can be safely imported anywhere without circular-import risk.
 """
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 
 #: The species OECD TG 236 is written for, and the default for a new project.
 #: The schema carries the same default; keep the two in step.

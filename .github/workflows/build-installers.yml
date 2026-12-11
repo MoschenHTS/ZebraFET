@@ -162,42 +162,14 @@ jobs:
 
             ## What's New
 
-            **Export and projects**
-            - Excel workbook export of the analysis tables and the raw data, one sheet per table, with numbers kept as numbers. The CSV exports remain.
-            - Search and sort the projects hub, and relink a project whose folder was moved.
-            - A project saved by a newer version of ZebraFET is refused with a clear message instead of being opened. Before a project is upgraded to a new format, a backup copy is saved beside it.
-            - A failed import no longer leaves a half-extracted project folder, and a failed export no longer leaves a truncated archive or replaces a good one.
-            - Closing a project or quitting while photos are still being imported now waits for the import to finish.
-            - A project name such as `.` or `..` is refused; it could previously offer to delete the projects folder.
+            **Statistics**
+            - With Abbott's correction switched off, the 95% confidence interval of the LC50 no longer applies the correction to its resamples when the control has deaths. The interval now matches the reported LC50, which is fitted to uncorrected mortality. This also applies to the daily LC50 series. Results with the correction on, or with no control deaths, are unchanged. (#1)
 
-            **Scoring**
-            - Inconsistency warnings on the plate appear as soon as a well is edited and clear when it is corrected, instead of only when a day is finalized.
-            - Custom sublethal conditions are remembered on this computer, and a condition containing a comma is no longer split into two.
-            - In new projects, sublethal findings carry forward to later days the way statuses do.
-
-            **Photos**
-            - 12- and 16-bit greyscale microscope images are stored with correct brightness.
-            - Attaching or removing a photo no longer clears the photo panel, and a photo that fails to save leaves no stray file behind.
-
-            **Report**
-            - The title-page date is the start date plus the analysed day, labelled "Date of Last Observation" when the analysis stops before the last day.
-            - The Materials and Methods text no longer states things the project does not contain.
-            - Groups with no scored embryo show "n/a" in the report table and the figures.
-            - A report that cannot be saved because it is open in Word says so (Windows).
-
-            **Interface**
-            - Start-up and project opening are faster.
-            - Icons are more visible on the dark theme.
-            - The experiment view has a draggable divider between the plates and the well editor, which is remembered. The plate layout page scrolls when there are many groups, and the Results page no longer clips its toolbar.
-            - Concentration spin boxes keep four decimals.
-            - Project Settings leaves purity, positive control, temperature and oxygen blank until you fill them in, instead of saving values you did not enter.
-            - Clearing a group-count field no longer discards the concentrations already entered, and reducing the groups over filled rows asks first.
-            - Opening a project file from Finder while a dialog is open waits for the dialog (macOS).
-            - Switching project or closing during a long analysis or report no longer risks a crash.
+            The notes for 2.3.0 are on the [v2.3.0 release](https://github.com/MoschenHTS/ZebraFET/releases/tag/v2.3.0).
 
             ### Upgrading
             Download and run the installer for your platform. Your existing projects and settings are preserved — projects from earlier versions migrate automatically on first open.
 
-            Note: a project opened in 2.3.0 is upgraded to a new format and cannot be opened again by 2.2.x.
+            Note: a project opened in 2.3.0 or later is upgraded to a new format and cannot be opened again by 2.2.x.
           files: installers/**/*
           fail_on_unmatched_files: true
