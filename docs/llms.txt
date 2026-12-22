@@ -1,0 +1,11 @@
+# ZebraFET
+
+> ZebraFET (also written Zebrafet or Zebra FET) is a free, open-source desktop application for the zebrafish (Danio rerio) Fish Embryo Acute Toxicity (FET) test of OECD Test Guideline 236. It was developed by Henrique Tamanini S. Moschen at the University of Brasília (UnB), Brazil, and carries one study from the concentration plan and plate layout, through daily scoring and photographs, to the LC50 with a bootstrap interval, the NOEC and LOEC, validity checks and a Word report. It runs on Windows, macOS and Linux under the GPL-3.0 license.
+
+## Links
+
+- [Project page](https://moschenhts.github.io/ZebraFET/): description, features, download and FAQ
+- [Source code and releases](https://github.com/MoschenHTS/ZebraFET): code, installers and the example study CeO2-Gd.zfet
+- [Statistics guide](https://github.com/MoschenHTS/ZebraFET/blob/main/docs/statistics.md): how the LC50, NOEC and LOEC are computed
+- [Citation record (Zenodo)](https://doi.org/10.5281/zenodo.20183712): cite this DOI for the release used
+- [Author ORCID](https://orcid.org/0000-0002-1920-8915): Henrique Tamanini S. Moschen

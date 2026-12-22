@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZebraFET: free software for the zebrafish embryo acute toxicity (FET) test, OECD TG 236</title>
+<meta name="description" content="ZebraFET (Zebrafet, Zebra FET) is a free, open-source desktop application by Henrique Tamanini S. Moschen that runs the OECD TG 236 zebrafish embryo toxicity test from plate layout and daily scoring to LC50, NOEC, LOEC and a Word report.">
+<meta name="author" content="Henrique Tamanini S. Moschen">
+<link rel="canonical" href="https://moschenhts.github.io/ZebraFET/">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ZebraFET: free software for the zebrafish embryo acute toxicity (FET) test">
+<meta property="og:description" content="ZebraFET (Zebrafet, Zebra FET) is a free, open-source desktop application by Henrique Tamanini S. Moschen that runs the OECD TG 236 zebrafish embryo toxicity test from plate layout and daily scoring to LC50, NOEC, LOEC and a Word report.">
+<meta property="og:url" content="https://moschenhts.github.io/ZebraFET/">
+<meta property="og:image" content="https://moschenhts.github.io/ZebraFET/assets/social-preview.png">
+<script type="application/ld+json">
+[
+ {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "ZebraFET",
+  "alternateName": [
+   "Zebrafet",
+   "Zebra FET",
+   "ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)"
+  ],
+  "applicationCategory": "Ecotoxicology",
+  "operatingSystem": "Windows, macOS, Linux",
+  "description": "ZebraFET (Zebrafet, Zebra FET) is a free, open-source desktop application by Henrique Tamanini S. Moschen that runs the OECD TG 236 zebrafish embryo toxicity test from plate layout and daily scoring to LC50, NOEC, LOEC and a Word report.",
+  "url": "https://moschenhts.github.io/ZebraFET/",
+  "image": "https://moschenhts.github.io/ZebraFET/assets/zebrafet-icon.png",
+  "softwareVersion": "2.4.0",
+  "license": "https://spdx.org/licenses/GPL-3.0-only",
+  "codeRepository": "https://github.com/MoschenHTS/ZebraFET",
+  "downloadUrl": "https://github.com/MoschenHTS/ZebraFET/releases",
+  "sameAs": [
+   "https://doi.org/10.5281/zenodo.20183712",
+   "https://github.com/MoschenHTS/ZebraFET"
+  ],
+  "offers": {
+   "@type": "Offer",
+   "price": "0",
+   "priceCurrency": "USD"
+  },
+  "author": {
+   "@type": "Person",
+   "name": "Henrique Tamanini S. Moschen",
+   "@id": "https://orcid.org/0000-0002-1920-8915",
+   "affiliation": {
+    "@type": "Organization",
+    "name": "University of Brasília (UnB)"
+   }
+  }
+ },
+ {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+   {
+    "@type": "Question",
+    "name": "What is ZebraFET?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "ZebraFET, also written Zebrafet or Zebra FET, is a free, open-source desktop application for the zebrafish embryo acute toxicity (FET) test of OECD Test Guideline 236. It covers plate layout, daily scoring, photographs, the statistics and a Word report in one study file."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Who develops it and how do I cite it?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "ZebraFET is developed by Henrique Tamanini S. Moschen at the University of Brasília, with the co-authors listed in the citation file of the repository. Cite the Zenodo record, using the version DOI of the release you used."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Which TG 236 criteria does it check?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "The validity criteria that the recorded data allow: control survival, fertilization rate, control hatching, positive-control mortality, temperature and dissolved oxygen. A criterion is reported only when its data exist."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "What happens to wells I did not score, or embryos recorded as absent?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Once a day is finalized, an unscored well carries forward the previous day's state, flagged as auto-filled, and a dead embryo stays dead. An absent embryo takes the group's majority state by default, or you can exclude it or count it as alive or dead. The report shows how many wells were entered, carried forward, absent or imputed."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Can I record measured as well as nominal concentrations?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Yes. Each substance group takes an optional measured value beside the nominal one, and a setting chooses which of the two the analysis and the report use. The report lists both, the deviation from nominal and the value used."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "How is the LC50 calculated, and how does it compare with other software?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Four logistic models are fitted and chosen by the corrected Akaike criterion, and the LC50 gets a 95% bootstrap interval. On a published 96 h assay it reproduced the published LC50 of 65.57 mg/L, and on two further datasets it agreed with the R package drc to within 0.16% and 0.83%."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Is it free, and where does my data go?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "It is free under the GPL-3.0 license and runs on Windows, macOS and Linux. Each study is a single file on your own computer, and nothing is uploaded."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Can I try it first?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Yes. The example study from the reanalysis, CeO2-Gd.zfet, is included in the repository and can be imported from the projects hub."
+    }
+   }
+  ]
+ }
+]
+</script>
+<style>
+body{font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1d2b30;max-width:46rem;margin:0 auto;padding:2rem 1.2rem 4rem}
+header{display:flex;gap:1.2rem;align-items:center;margin-bottom:1.5rem}
+header img{width:96px;height:96px;border-radius:20px}
+h1{margin:0;font-size:2rem} .sub{margin:.2rem 0 0;color:#46606a}
+h2{margin-top:2.2rem;font-size:1.3rem;border-bottom:1px solid #d6e2e5;padding-bottom:.2rem}
+a{color:#0a7f90} img.shot{max-width:100%;border:1px solid #d6e2e5;border-radius:6px}
+dt{font-weight:600;margin-top:1.1rem} dd{margin:.2rem 0 0}
+footer{margin-top:3rem;color:#46606a;font-size:.95rem}
+</style>
+</head>
+<body>
+<header>
+<img src="assets/zebrafet-icon.png" alt="ZebraFET logo: a zebrafish above a multiwell plate" width="96" height="96">
+<div><h1>ZebraFET</h1><p class="sub">Free software for the zebrafish embryo acute toxicity test (OECD TG 236)</p></div>
+</header>
+<main>
+<p>ZebraFET (also written Zebrafet, ZebraFET or Zebra FET) is a free, open-source desktop application for running the zebrafish (<i>Danio rerio</i>) Fish Embryo Acute Toxicity (FET) test described in OECD Test Guideline 236. It was developed by Henrique Tamanini S. Moschen at the University of Brasília (UnB), Brazil. It carries one study from the concentration plan and plate layout, through daily scoring of every well and the photographic record, to the statistical analysis and a Word report in the structure of the guideline.</p>
+
+<h2>What it does</h2>
+<ul>
+<li>Plans concentration series and lays out 6- to 96-well plates, with live counts of assigned against planned wells.</li>
+<li>Records each well day by day (live, dead, hatched, absent) with the four TG 236 lethal endpoints, nine sublethal endpoints and your own conditions.</li>
+<li>Keeps entered values apart from values carried forward, and states the rules for unscored and absent wells.</li>
+<li>Estimates the LC50 with a bootstrap confidence interval, and the NOEC and LOEC with Holm-corrected tests.</li>
+<li>Checks the validity criteria of TG 236 that the recorded data allow.</li>
+<li>Exports a Word report, CSV and Excel tables, and keeps the study as a single file.</li>
+</ul>
+<p><img class="shot" src="assets/zebrafet-results.png" alt="ZebraFET results tab for day 4 of the example study: summary table, fitted dose-response curve and calculated LC50, NOEC and LOEC" width="1600"></p>
+<p>Applied to a published 96 h assay, ZebraFET returned an LC50 of 65.57 mg/L without weights, matching the published value, and 65.52 mg/L under its default binomial weighting. The example study is included as <code>CeO2-Gd.zfet</code>.</p>
+
+<h2>Download and cite</h2>
+<ul>
+<li>Downloads for Windows 10 or later, macOS 13 or later (Apple Silicon) and Linux are on the <a href="https://github.com/MoschenHTS/ZebraFET/releases">GitHub releases page</a>. No Python installation is needed.</li>
+<li>License: GPL-3.0. Source code: <a href="https://github.com/MoschenHTS/ZebraFET">https://github.com/MoschenHTS/ZebraFET</a></li>
+<li>Cite: Moschen, H. T. S., Zimerman, J., Matos, V. F., Liberal, C. H. C., Bellozi, P. M. Q., de Bem, A. F., &amp; Goulart, J. T. (2026). <i>ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)</i> (v2.4.0). Zenodo. <a href="https://doi.org/10.5281/zenodo.20183712">https://doi.org/10.5281/zenodo.20183712</a></li>
+</ul>
+
+<h2>FAQ</h2>
+<dl>
+<dt>What is ZebraFET?</dt><dd>ZebraFET, also written Zebrafet or Zebra FET, is a free, open-source desktop application for the zebrafish embryo acute toxicity (FET) test of OECD Test Guideline 236. It covers plate layout, daily scoring, photographs, the statistics and a Word report in one study file.</dd>
+<dt>Who develops it and how do I cite it?</dt><dd>ZebraFET is developed by Henrique Tamanini S. Moschen at the University of Brasília, with the co-authors listed in the citation file of the repository. Cite the Zenodo record, using the version DOI of the release you used.</dd>
+<dt>Which TG 236 criteria does it check?</dt><dd>The validity criteria that the recorded data allow: control survival, fertilization rate, control hatching, positive-control mortality, temperature and dissolved oxygen. A criterion is reported only when its data exist.</dd>
+<dt>What happens to wells I did not score, or embryos recorded as absent?</dt><dd>Once a day is finalized, an unscored well carries forward the previous day&#x27;s state, flagged as auto-filled, and a dead embryo stays dead. An absent embryo takes the group&#x27;s majority state by default, or you can exclude it or count it as alive or dead. The report shows how many wells were entered, carried forward, absent or imputed.</dd>
+<dt>Can I record measured as well as nominal concentrations?</dt><dd>Yes. Each substance group takes an optional measured value beside the nominal one, and a setting chooses which of the two the analysis and the report use. The report lists both, the deviation from nominal and the value used.</dd>
+<dt>How is the LC50 calculated, and how does it compare with other software?</dt><dd>Four logistic models are fitted and chosen by the corrected Akaike criterion, and the LC50 gets a 95% bootstrap interval. On a published 96 h assay it reproduced the published LC50 of 65.57 mg/L, and on two further datasets it agreed with the R package drc to within 0.16% and 0.83%.</dd>
+<dt>Is it free, and where does my data go?</dt><dd>It is free under the GPL-3.0 license and runs on Windows, macOS and Linux. Each study is a single file on your own computer, and nothing is uploaded.</dd>
+<dt>Can I try it first?</dt><dd>Yes. The example study from the reanalysis, CeO2-Gd.zfet, is included in the repository and can be imported from the projects hub.</dd>
+</dl>
+</main>
+<footer>
+<p>Henrique Tamanini S. Moschen, Toxinology Laboratory, Center for Molecular Biotechnology, University of Brasília (UnB), Brasília, DF, Brazil. <a href="https://orcid.org/0000-0002-1920-8915">ORCID 0000-0002-1920-8915</a>.</p>
+</footer>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # ZebraFET
 
-**ZebraFET** is a free, open-source desktop application for conducting, managing, and analyzing acute zebrafish (*Danio rerio*) embryo toxicity tests — the Fish Embryo Acute Toxicity (FET) test — following [OECD Test Guideline 236](https://www.oecd.org/en/publications/test-no-236-fish-embryo-acute-toxicity-fet-test_9789264203709-en.html). It runs on Windows, macOS, and Linux.
+**ZebraFET** (also written Zebrafet or Zebra FET) is a free, open-source desktop application for conducting, managing, and analyzing acute zebrafish (*Danio rerio*) embryo toxicity tests — the Fish Embryo Acute Toxicity (FET) test — following [OECD Test Guideline 236](https://www.oecd.org/en/publications/test-no-236-fish-embryo-acute-toxicity-fet-test_9789264203709-en.html). It runs on Windows, macOS, and Linux.
 
 Developed by **[Henrique Tamanini S. Moschen](https://orcid.org/0000-0002-1920-8915)** at the University of Brasília (UnB), Brazil.
 
