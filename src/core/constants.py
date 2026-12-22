@@ -5,7 +5,7 @@ All modules should import from here. No project-level imports are made from
 this file so it can be safely imported anywhere without circular-import risk.
 """
 
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.4.0"
 
 #: The species OECD TG 236 is written for, and the default for a new project.
 #: The schema carries the same default; keep the two in step.
@@ -26,6 +26,16 @@ LIVE_STATUSES         = frozenset({STATUS_LIVE_EMBRYO, STATUS_LIVE_HATCHED})
 DEAD_STATUSES         = frozenset({STATUS_DEAD_EMBRYO, STATUS_DEAD_HATCHED})
 HATCHED_STATUSES      = frozenset({STATUS_LIVE_HATCHED, STATUS_DEAD_HATCHED})
 IRREVERSIBLE_STATUSES = frozenset({STATUS_DEAD_EMBRYO, STATUS_DEAD_HATCHED, STATUS_ABSENT})
+
+#: What the interface and the report call a status. The stored value above is kept
+#: as it is, but the analysis can treat an absent well in four ways, so the label
+#: must not name one of them.
+STATUS_DISPLAY_LABELS = {STATUS_ABSENT: "Absent"}
+
+
+def status_label(status: str) -> str:
+    """The display name of a stored well status."""
+    return STATUS_DISPLAY_LABELS.get(status, status)
 
 # ---------------------------------------------------------------------------
 # OECD TG 236 §19 — 4 lethal endpoints
@@ -134,4 +144,35 @@ NOEC_CORRECTION_LABELS = {
 NOEC_CORRECTION_SHORT_LABELS = {
     NOEC_CORRECTION_HOLM: "Holm",
     NOEC_CORRECTION_BONFERRONI: "Bonferroni",
+}
+
+CONCENTRATION_BASIS_NOMINAL = "nominal"
+CONCENTRATION_BASIS_MEASURED = "measured"
+CONCENTRATION_BASES = (CONCENTRATION_BASIS_NOMINAL, CONCENTRATION_BASIS_MEASURED)
+CONCENTRATION_BASIS_LABELS = {
+    CONCENTRATION_BASIS_NOMINAL: "Nominal",
+    CONCENTRATION_BASIS_MEASURED: "Measured (nominal where not measured)",
+}
+
+ABSENT_POLICY_MAJORITY = "majority"
+ABSENT_POLICY_EXCLUDE = "exclude"
+ABSENT_POLICY_ALIVE = "alive"
+ABSENT_POLICY_DEAD = "dead"
+ABSENT_POLICIES = (
+    ABSENT_POLICY_MAJORITY, ABSENT_POLICY_EXCLUDE,
+    ABSENT_POLICY_ALIVE, ABSENT_POLICY_DEAD,
+)
+
+ABSENT_POLICY_LABELS = {
+    ABSENT_POLICY_MAJORITY: "Impute the group's majority state",
+    ABSENT_POLICY_EXCLUDE: "Exclude from the analysis",
+    ABSENT_POLICY_ALIVE: "Count as alive",
+    ABSENT_POLICY_DEAD: "Count as dead",
+}
+
+ABSENT_POLICY_SHORT_LABELS = {
+    ABSENT_POLICY_MAJORITY: "Majority",
+    ABSENT_POLICY_EXCLUDE: "Exclude",
+    ABSENT_POLICY_ALIVE: "Alive",
+    ABSENT_POLICY_DEAD: "Dead",
 }

@@ -20,6 +20,8 @@ from src.core.constants import (
     CONTROL_MODE_POOLED, CONTROL_MODE_NEGATIVE, CONTROL_MODE_SOLVENT,
     NOEC_CORRECTION_HOLM, NOEC_CORRECTION_BONFERRONI,
     NOEC_CORRECTION_LABELS, NOEC_CORRECTION_SHORT_LABELS,
+    ABSENT_POLICIES, ABSENT_POLICY_MAJORITY, ABSENT_POLICY_LABELS,
+    ABSENT_POLICY_SHORT_LABELS, CONCENTRATION_BASIS_MEASURED,
 )
 from src.ui.typography import scaled_pt
 
@@ -220,11 +222,26 @@ class ResultsAnalysisWidget(QWidget):
             "would have found."
         )
         control_row.addWidget(self.correction_combo)
+        control_row.addSpacing(12)
+        control_row.addWidget(QLabel("Absent wells:"))
+        self.absent_combo = QComboBox()
+        for policy in ABSENT_POLICIES:
+            self.absent_combo.addItem(ABSENT_POLICY_SHORT_LABELS[policy], policy)
+            self.absent_combo.setItemData(
+                self.absent_combo.count() - 1, ABSENT_POLICY_LABELS[policy], Qt.ToolTipRole
+            )
+        self.absent_combo.setToolTip(
+            "How a well recorded as absent enters the analysis. Majority gives it "
+            "the commonest state of its group on that day; Exclude removes it from "
+            "every count; Alive and Dead bracket the other choices."
+        )
+        control_row.addWidget(self.absent_combo)
         control_row.addStretch()
         main_layout.addLayout(control_row)
 
         # No item may be clipped, whatever the theme metrics or the system font.
-        for combo in (self.model_combo, self.control_combo, self.correction_combo):
+        for combo in (self.model_combo, self.control_combo, self.correction_combo,
+                      self.absent_combo):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
 
         # Disable reference options this project has no groups for, then restore
@@ -240,9 +257,11 @@ class ResultsAnalysisWidget(QWidget):
         self.abbott_check.stateChanged.connect(self._on_analysis_setting_changed)
         self.control_combo.currentIndexChanged.connect(self._on_analysis_setting_changed)
         self.correction_combo.currentIndexChanged.connect(self._on_analysis_setting_changed)
+        self.absent_combo.currentIndexChanged.connect(self._on_analysis_setting_changed)
         self._on_model_changed()
 
         results_layout = QHBoxLayout()
+        self._results_layout = results_layout
         left_side_layout = QVBoxLayout()
         self.table = QTableWidget()
         self._set_table_headers(self.SUMMARY_HEADERS_LEAD + self.SUMMARY_HEADERS_TAIL)
@@ -295,6 +314,20 @@ class ResultsAnalysisWidget(QWidget):
         self.unevaluable_label.setAlignment(Qt.AlignCenter)
         self.unevaluable_label.hide()
         left_side_layout.addWidget(self.unevaluable_label)
+
+        self.basis_label = QLabel("")
+        self.basis_label.setObjectName("UnevaluableLabel")
+        self.basis_label.setWordWrap(True)
+        self.basis_label.setAlignment(Qt.AlignCenter)
+        self.basis_label.hide()
+        left_side_layout.addWidget(self.basis_label)
+
+        self.data_handling_label = QLabel("")
+        self.data_handling_label.setObjectName("UnevaluableLabel")
+        self.data_handling_label.setWordWrap(True)
+        self.data_handling_label.setAlignment(Qt.AlignCenter)
+        self.data_handling_label.hide()
+        left_side_layout.addWidget(self.data_handling_label)
         results_layout.addLayout(left_side_layout, 3)
 
         self.plot_tabs = QTabWidget()
@@ -317,6 +350,30 @@ class ResultsAnalysisWidget(QWidget):
         self.plot_tabs.addTab(self.plot_container_fate, "Fate Composition")
         self.plot_tabs.addTab(self.plot_container_hatching, "Hatching Rate")
         self.plot_tabs.addTab(self.plot_container_malformation, "Malformation Profile")
+        self._data_handling = None
+        self._data_handling_day = None
+        self._data_handling_basis = None
+        data_handling_page = QWidget()
+        data_handling_layout = QVBoxLayout(data_handling_page)
+        data_handling_layout.setContentsMargins(0, 0, 0, 0)
+        day_row = QHBoxLayout()
+        day_row.addWidget(QLabel("Show:"))
+        self.data_handling_day = QComboBox()
+        self.data_handling_day.addItem("Analysed day", "analysed")
+        self.data_handling_day.addItem("All days", "all")
+        self.data_handling_day.currentIndexChanged.connect(self._fill_data_handling_table)
+        day_row.addWidget(self.data_handling_day)
+        day_row.addStretch()
+        data_handling_layout.addLayout(day_row)
+        self.data_handling_table = QTableWidget()
+        self.data_handling_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.data_handling_table.verticalHeader().setVisible(False)
+        data_handling_layout.addWidget(self.data_handling_table)
+        self.plot_tabs.addTab(data_handling_page, "Data Handling")
+        self.plates_table = QTableWidget()
+        self.plates_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.plot_tabs.addTab(self.plates_table, "Plates")
+        self.plot_tabs.currentChanged.connect(self._on_plot_tab_changed)
         plot_side_layout = QVBoxLayout()
         plot_side_layout.addWidget(self.plot_tabs)
         figure_buttons = QHBoxLayout()
@@ -329,6 +386,13 @@ class ResultsAnalysisWidget(QWidget):
         self.loading_overlay = LoadingOverlay(self)
         
         main_layout.addLayout(results_layout)
+
+    TABLE_TABS = ("Data Handling", "Plates")
+
+    def _on_plot_tab_changed(self, index: int) -> None:
+        """Give the plot pane more of the width while it shows a wide table instead of a figure."""
+        wide = self.plot_tabs.tabText(index) in self.TABLE_TABS
+        self._results_layout.setStretch(1, 3 if wide else 2)
 
     def resizeEvent(self, event: QResizeEvent):
         super().resizeEvent(event)
@@ -371,6 +435,7 @@ class ResultsAnalysisWidget(QWidget):
         abbott = self.abbott_check.isChecked()
         control_mode = self.control_combo.currentData() or CONTROL_MODE_POOLED
         noec_correction = self.correction_combo.currentData() or NOEC_CORRECTION_HOLM
+        absent_policy = self.absent_combo.currentData() or ABSENT_POLICY_MAJORITY
         obs_rows = self.manager.get_all_well_observations_with_layout()
         plate_layout = self.manager.get_all_plate_layouts()
         concentrations = self.manager.get_concentrations()
@@ -381,7 +446,7 @@ class ResultsAnalysisWidget(QWidget):
             obs_rows, plate_layout, concentrations, project_info,
             day_selection, mode=mode, bottom=bottom, top=top, abbott=abbott,
             control_mode=control_mode, noec_correction=noec_correction,
-            with_timeseries=with_timeseries,
+            with_timeseries=with_timeseries, absent_policy=absent_policy,
         )
         self.analysis_worker.moveToThread(self.analysis_thread)
         self.analysis_worker.finished.connect(self._handle_analysis_results)
@@ -407,6 +472,9 @@ class ResultsAnalysisWidget(QWidget):
             self._check_test_validity(summary_df, results.get('control_mode', CONTROL_MODE_POOLED),
                                       day=results.get('analysis_day'))
             self._update_unevaluable_label(results.get('unevaluable_groups', []))
+            self._update_data_handling(results)
+            self._update_plates_table(results)
+            self._update_basis_label(results)
             self._populate_table(summary_df)
             conc_unit = self.manager.get_project_info().get("concentration_unit", "unit")
             self._update_endpoint_labels(results.get('lc50_results', {}), results.get('noec_loec_results', {}),
@@ -751,6 +819,11 @@ class ResultsAnalysisWidget(QWidget):
         
         self.invalid_test_label.hide()
         self.unevaluable_label.hide()
+        self.data_handling_label.hide()
+        self.basis_label.hide()
+        self._data_handling = None
+        self.data_handling_table.setRowCount(0)
+        self.plates_table.setRowCount(0)
 
     def _on_model_changed(self):
         mode = self.model_combo.currentData()
@@ -837,6 +910,9 @@ class ResultsAnalysisWidget(QWidget):
         index = self.correction_combo.findData(settings.get("noec_correction"))
         if index >= 0:
             self.correction_combo.setCurrentIndex(index)
+        index = self.absent_combo.findData(settings.get("absent_policy"))
+        if index >= 0:
+            self.absent_combo.setCurrentIndex(index)
 
     def _persist_analysis_settings(self) -> None:
         """Save the current control values so the analysis is reproducible."""
@@ -848,6 +924,7 @@ class ResultsAnalysisWidget(QWidget):
                 abbott=self.abbott_check.isChecked(),
                 control_mode=self.control_combo.currentData(),
                 noec_correction=self.correction_combo.currentData(),
+                absent_policy=self.absent_combo.currentData(),
             )
         except Exception as e:  # persistence must never block the analysis
             log.warning(f"Could not persist analysis settings: {e}")
@@ -870,6 +947,140 @@ class ResultsAnalysisWidget(QWidget):
             f"The endpoints below are based on the remaining groups."
         )
         self.unevaluable_label.show()
+
+    #: Short headers keep all ten columns inside the plot pane; the tooltips carry the definitions.
+    DATA_HANDLING_HEADERS = {
+        "conc_id": ("ID", "Concentration group"),
+        "conc_value": ("Conc.", "Concentration used for estimation: nominal, or measured where "
+                                "the basis is measured and a value was recorded"),
+        "assigned": ("Assigned", "Wells assigned to the group in the plate layout"),
+        "entered": ("Entered", "Wells whose status was entered on this day"),
+        "carried_forward": ("Carried", "Wells copied from the previous day when the day was finalized"),
+        "unrecorded": ("No row", "Wells with no observation on this day: counted as alive on a "
+                                 "finalized day, left out on an open day"),
+        "absent_recorded": ("Absent", "Wells recorded as absent"),
+        "absent_imputed": ("Imputed", "Absent wells given a status by the Absent wells setting"),
+        "absent_excluded": ("Excluded", "Absent wells left out of every count"),
+        "scored": ("Scored", "Wells that entered the analysis"),
+    }
+
+    def _update_data_handling(self, results: Dict[str, Any]) -> None:
+        """Fill the Data Handling tab and flag a day that rests on imputed, excluded or unrecorded wells."""
+        table = results.get("data_handling")
+        self.data_handling_label.hide()
+        self._data_handling = table
+        self._data_handling_day = results.get("analysis_day")
+        self._data_handling_basis = results.get("concentration_basis")
+        self.data_handling_day.setItemText(
+            0, f"Analysed day ({self._data_handling_day})" if self._data_handling_day is not None
+            else "Analysed day")
+        self._fill_data_handling_table()
+        if table is None or table.empty:
+            return
+
+        day = self._data_handling_day
+        shown = table[table["day"] == day] if day is not None else table
+        imputed = int(shown["absent_imputed"].sum())
+        excluded = int(shown["absent_excluded"].sum())
+        no_row = int(shown["unrecorded"].sum())
+        sentences = []
+        if imputed or excluded:
+            policy = ABSENT_POLICY_SHORT_LABELS.get(results.get("absent_policy"), "")
+            parts = []
+            if imputed:
+                parts.append(f"{imputed} absent well{'s' if imputed != 1 else ''} imputed")
+            if excluded:
+                parts.append(f"{excluded} absent well{'s' if excluded != 1 else ''} excluded")
+            sentences.append(f"{' and '.join(parts)} on day {day} (policy: {policy}).")
+        if no_row:
+            finalized = day in set(self.manager.get_completed_days())
+            fate = "counted as alive" if finalized else "left out because the day is not finalized"
+            sentences.append(
+                f"{no_row} well{'s have' if no_row != 1 else ' has'} no observation on day {day} "
+                f"and {'are' if no_row != 1 else 'is'} {fate}."
+            )
+        if not sentences:
+            return
+        self.data_handling_label.setText(" ".join(sentences) + " See the Data Handling tab.")
+        self.data_handling_label.show()
+
+    def _fill_data_handling_table(self, *_args) -> None:
+        table = self._data_handling
+        self.data_handling_table.setRowCount(0)
+        if table is None or table.empty:
+            return
+        all_days = self.data_handling_day.currentData() == "all"
+        day = self._data_handling_day
+        shown = table if all_days or day is None else table[table["day"] == day]
+        headers = dict(self.DATA_HANDLING_HEADERS)
+        if self._data_handling_basis == CONCENTRATION_BASIS_MEASURED:
+            headers["conc_value"] = ("Conc. (meas.)", headers["conc_value"][1])
+        if all_days:
+            headers = {"day": ("Day", "Day of the test"), **headers}
+        columns = list(headers)
+        self.data_handling_table.setColumnCount(len(columns))
+        for c, name in enumerate(columns):
+            label, tip = headers[name]
+            head = QTableWidgetItem(label)
+            head.setToolTip(tip)
+            self.data_handling_table.setHorizontalHeaderItem(c, head)
+        self.data_handling_table.setRowCount(len(shown))
+        for r, (_, row) in enumerate(shown.iterrows()):
+            needs_attention = bool(row["absent_imputed"] or row["absent_excluded"] or row["unrecorded"])
+            for c, name in enumerate(columns):
+                text = f"{row[name]:g}" if name == "conc_value" else str(row[name])
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignCenter)
+                if needs_attention:
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                self.data_handling_table.setItem(r, c, item)
+        self.data_handling_table.resizeColumnsToContents()
+
+    def _update_basis_label(self, results: Dict[str, Any]) -> None:
+        """Say so when the endpoints rest on measured rather than nominal concentrations."""
+        self.basis_label.hide()
+        if results.get("concentration_basis") != CONCENTRATION_BASIS_MEASURED:
+            return
+        substances = [c for c in results.get("concentration_table", [])
+                      if c.get("type") == "Substrate"]
+        measured = sum(1 for c in substances if c["basis_used"] == CONCENTRATION_BASIS_MEASURED)
+        text = (f"Endpoints are estimated on measured concentrations "
+                f"({measured} of {len(substances)} groups).")
+        if measured < len(substances):
+            text += " Nominal values are used for the groups without a measurement."
+        self.basis_label.setText(text)
+        self.basis_label.show()
+
+    PLATE_HEADERS = ["ID", "Conc.", "Plate", "Scored", "Dead", "Plates in group",
+                     "Heterogeneity p (Holm)"]
+
+    def _update_plates_table(self, results: Dict[str, Any]) -> None:
+        """Per-plate deaths by group, with the test that the plates agree."""
+        plates = results.get("plate_table")
+        tests = results.get("plate_heterogeneity")
+        self.plates_table.setRowCount(0)
+        self.plates_table.setColumnCount(len(self.PLATE_HEADERS))
+        self.plates_table.setHorizontalHeaderLabels(self.PLATE_HEADERS)
+        if plates is None or plates.empty:
+            return
+        by_group = tests.set_index("conc_id") if tests is not None and not tests.empty else None
+        self.plates_table.setRowCount(len(plates))
+        for r, (_, row) in enumerate(plates.iterrows()):
+            n_plates, p_text = "", "n/a"
+            if by_group is not None and row["conc_id"] in by_group.index:
+                info = by_group.loc[row["conc_id"]]
+                n_plates = str(int(info["plates"]))
+                if info["p_holm"] is not None and info["p_holm"] == info["p_holm"]:
+                    p_text = f"{float(info['p_holm']):.3g}"
+            values = [row["conc_id"], f"{row['conc_value']:g}", str(row["plate"]),
+                      str(row["scored"]), str(row["dead"]), n_plates, p_text]
+            for c, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignCenter)
+                self.plates_table.setItem(r, c, item)
+        self.plates_table.resizeColumnsToContents()
 
     def _update_control_comparison_label(self, comparison: Dict[str, Any]) -> None:
         """Show the Control-vs-Solvent-Control result among the endpoints.
@@ -911,6 +1122,7 @@ class ResultsAnalysisWidget(QWidget):
         self.top_spin.setEnabled(enabled)
         self.abbott_check.setEnabled(enabled)
         self.correction_combo.setEnabled(enabled)
+        self.absent_combo.setEnabled(enabled)
         # Left disabled when the project defines a single control group; see
         # _configure_control_combo.
         if self.control_combo.count() and enabled:
@@ -997,7 +1209,7 @@ class ResultsAnalysisWidget(QWidget):
             self.model_label.setText("<b>Model:</b> —")
             return
         
-        from src.core.biostatistics import format_with_unit
+        from src.core.biostatistics import format_with_unit, range_warnings, ec50_warnings, RANGE_WITHIN
 
         model_info = lc50_results.get("model_info") or {}
         model_text = model_info.get("display_name") or "—"
@@ -1033,7 +1245,13 @@ class ResultsAnalysisWidget(QWidget):
             alpha_str = f"  <span style='color:gray;font-size:small'>(α=0.05, {correction_label})</span>"
         else:
             alpha_str = ""
+        warnings = range_warnings(lc50_results)
+        if warnings and lc50_results.get('_fitted_params'):
+            lc50_display += " \u26a0"
+            if lc50_results.get('range_flag') not in (None, RANGE_WITHIN):
+                lc50_display += " extrapolated"
         self.lc50_label.setText(f"<b>LC50:</b> {lc50_display}")
+        self.lc50_label.setToolTip(" ".join(warnings))
 
         # The non-parametric estimate needs no optimiser, so it survives data the
         # curve fit cannot handle. It sits beside the model LC50 as a cross-check,
@@ -1077,4 +1295,8 @@ class ResultsAnalysisWidget(QWidget):
             ti_text = f"{ti_val}  <span style='color:gray;font-size:small'>(EC50 malf. = {ec50_malf}{conc_unit_str})</span>"
         else:
             ti_text = ti_val
+        ti_warnings = ec50_warnings(teratogenic_index) if teratogenic_index else []
+        if ti_warnings and teratogenic_index.get('ti_numeric') is not None:
+            ti_text += " \u26a0 extrapolated"
         self.ti_label.setText(f"<b>Teratogenic Index (LC50/EC50):</b> {ti_text}")
+        self.ti_label.setToolTip(" ".join(ti_warnings))

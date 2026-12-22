@@ -15,7 +15,7 @@ from src.core.utils import (
 from src.ui.commands import well_state
 from src.core.constants import (
     STATUS_LIVE_EMBRYO, STATUS_DEAD_EMBRYO, STATUS_LIVE_HATCHED,
-    STATUS_DEAD_HATCHED, STATUS_ABSENT,
+    STATUS_DEAD_HATCHED, STATUS_ABSENT, status_label,
     IRREVERSIBLE_STATUSES, HATCHED_STATUSES, DEAD_STATUSES, LIVE_STATUSES,
     LETHAL_ENDPOINTS, NON_LETHAL_ENDPOINTS,
 )
@@ -125,8 +125,11 @@ class WellEditorWidget(QWidget):
         self.status_button_group = QButtonGroup(self); self.status_button_group.setExclusive(True)
         statuses = [self.STATUS_EMBRYO_ALIVE, self.STATUS_EMBRYO_DEAD, self.STATUS_HATCHED_ALIVE, self.STATUS_HATCHED_DEAD, self.STATUS_ABSENT]
         for number, status in enumerate(statuses, start=1):
-            btn = QPushButton(status); btn.setCheckable(True); btn.setObjectName("StatusButton")
+            btn = QPushButton(status_label(status)); btn.setCheckable(True); btn.setObjectName("StatusButton")
             btn.setToolTip(f"Press {number} to set this status.")
+            if status == STATUS_ABSENT:
+                btn.setToolTip(btn.toolTip() + " Counted according to the Absent wells setting "
+                               "in Results (majority by default).")
             self.status_button_group.addButton(btn); btn.toggled.connect(lambda checked, s=status: self._on_status_toggled(s, checked))
             status_layout.addWidget(btn); self.status_buttons[status] = btn
         editor_layout.addWidget(self.status_group)
@@ -360,7 +363,8 @@ class WellEditorWidget(QWidget):
         selected_status_button = self.status_button_group.checkedButton()
         if not selected_status_button: return
 
-        status = selected_status_button.text()
+        # The button text is a display label; the stored status is its key.
+        status = next(s for s, b in self.status_buttons.items() if b is selected_status_button)
 
         # Validate against previous day's status
         if self.day_index > 1:

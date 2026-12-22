@@ -27,7 +27,8 @@ PROJECT_DB_SCHEMA: list[str] = [
         num_plates         INTEGER NOT NULL DEFAULT 1,
         plate_format       TEXT NOT NULL DEFAULT '96-well',
         report_notes       TEXT NOT NULL DEFAULT '',
-        carry_sublethal    INTEGER NOT NULL DEFAULT 0
+        carry_sublethal    INTEGER NOT NULL DEFAULT 0,
+        concentration_basis TEXT NOT NULL DEFAULT 'nominal'
     )
     """,
     """
@@ -78,6 +79,7 @@ PROJECT_DB_SCHEMA: list[str] = [
         id         TEXT PRIMARY KEY,
         type       TEXT NOT NULL,
         value      REAL NOT NULL DEFAULT 0,
+        measured_value REAL,
         replicates INTEGER NOT NULL DEFAULT 1,
         wells      INTEGER NOT NULL DEFAULT 4,
         per_plate  INTEGER NOT NULL DEFAULT 0,
@@ -176,7 +178,8 @@ PROJECT_DB_SCHEMA: list[str] = [
         top             REAL NOT NULL DEFAULT 100.0,
         abbott          INTEGER NOT NULL DEFAULT 0,
         control_mode    TEXT NOT NULL DEFAULT 'pooled',
-        noec_correction TEXT NOT NULL DEFAULT 'holm'
+        noec_correction TEXT NOT NULL DEFAULT 'holm',
+        absent_policy   TEXT NOT NULL DEFAULT 'majority'
     )
     """,
 ]
@@ -196,7 +199,7 @@ REGISTRY_DB_SCHEMA: list[str] = [
     """,
 ]
 
-CURRENT_SCHEMA_VERSION = 14
+CURRENT_SCHEMA_VERSION = 15
 
 
 def initialize_project_db(conn) -> None:

@@ -17,12 +17,17 @@ from docx.oxml.ns import qn
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from src.core.constants import APP_VERSION, HATCHED_STATUSES, LIVE_STATUSES, DEFAULT_SPECIES
+from src.core.constants import (APP_VERSION, HATCHED_STATUSES, LIVE_STATUSES, DEFAULT_SPECIES,
+                                status_label,
+                                ABSENT_POLICY_MAJORITY, ABSENT_POLICY_EXCLUDE,
+                                ABSENT_POLICY_ALIVE, ABSENT_POLICY_DEAD,
+                                CONCENTRATION_BASIS_NOMINAL, CONCENTRATION_BASIS_MEASURED)
 from src.core.utils import resource_path
 from src.core.biostatistics import (wilson_ci, odds_ratio_ci, significance_marker,
                                     format_with_unit, format_ci_range,
                                     evaluable_n, select_control_rows,
                                     mortality_bounding_concentrations,
+                                    range_warnings, ec50_warnings, RANGE_WITHIN, resolve_concentrations,
                                     CONTROL_MODE_POOLED, CONTROL_MODE_NEGATIVE,
                                     CONTROL_MODE_SOLVENT)
 
@@ -81,6 +86,8 @@ class ReportGenerator:
         #: Top-level headings are numbered as they are emitted rather than
         #: hardcoded, so omitting one does not misnumber everything after it.
         self._section_no = 0
+        #: Number of the nominal/measured table once it has been written.
+        self._concentration_table_no: Optional[int] = None
         self._setup_document_properties()
 
     def _wants(self, key: str) -> bool:
@@ -238,6 +245,7 @@ class ReportGenerator:
         conc_text = ", ".join(substrate_concs) if substrate_concs else "[Not specified]"
         conc_unit = self.project_data.get("concentration_unit", "unit")
         self.document.add_paragraph(f"{len(substrate_concs)} nominal concentrations of the test substance were used: {conc_text} {conc_unit}.")
+        self._add_measured_concentrations(conc_unit)
         
         # A solvent name in the details does not mean a solvent control group exists.
         solvent = self.project_data.get("substance_details", {}).get("solvent_used")
@@ -400,6 +408,7 @@ class ReportGenerator:
             f"{self._validity_criteria_sentence()}"
             f"Statistical analyses were performed using Fisher's Exact Test (Fisher, 1922) with {self._noec_correction_label()} correction for multiple comparisons to determine the No Observed Effect Concentration (NOEC) and Lowest Observed Effect Concentration (LOEC). "
             f"{self._control_reference_sentence()}"
+            f"{self._absent_policy_sentence()}"
             f"{trend_sentence}"
             f"{sublethal_sentence}"
             f"{effect_sentence}"
@@ -708,6 +717,237 @@ class ReportGenerator:
             )
         return sentence
 
+    _ABSENT_POLICY_SENTENCES = {
+        ABSENT_POLICY_MAJORITY: (
+            "A well recorded as absent was given the most frequent state of its "
+            "concentration group on that day, ties going to the live state, and a group "
+            "with no other scored well was excluded. "
+        ),
+        ABSENT_POLICY_EXCLUDE: (
+            "A well recorded as absent was excluded from every count on that day. "
+        ),
+        ABSENT_POLICY_ALIVE: "A well recorded as absent was counted as alive. ",
+        ABSENT_POLICY_DEAD: "A well recorded as absent was counted as dead. ",
+    }
+
+    def _absent_policy_sentence(self) -> str:
+        policy = self.analysis_results.get("absent_policy", ABSENT_POLICY_MAJORITY)
+        return self._ABSENT_POLICY_SENTENCES.get(
+            policy, self._ABSENT_POLICY_SENTENCES[ABSENT_POLICY_MAJORITY]
+        )
+
+    def _add_data_handling_section(self) -> None:
+        """Show which observations behind the analysed day were entered, carried or imputed."""
+        table = self.analysis_results.get("data_handling")
+        day = self.analysis_results.get("analysis_day")
+        if table is None or table.empty or day is None:
+            return
+        rows = table[table["day"] == day]
+        if rows.empty:
+            return
+
+        self._results_sub += 1
+        self.document.add_heading(
+            f"{self._results_no}.{self._results_sub} Observations Entering the Analysis", level=2
+        )
+        totals = rows[["assigned", "entered", "carried_forward", "unrecorded",
+                       "absent_imputed", "absent_excluded", "scored"]].sum()
+        text = (
+            f"Of {int(totals['assigned'])} wells assigned on day {day}, "
+            f"{int(totals['entered'])} were entered by the operator and "
+            f"{int(totals['carried_forward'])} were carried forward from the previous day. "
+        )
+        if int(totals['unrecorded']):
+            text += (
+                f"{int(totals['unrecorded'])} had no observation row; on a finalized day "
+                "such a well counts as an unchanged live embryo, and on an open day it is "
+                "left out. "
+            )
+        text += (
+            f"{int(totals['absent_imputed'])} absent wells were imputed and "
+            f"{int(totals['absent_excluded'])} were excluded, leaving {int(totals['scored'])} "
+            "wells in the analysis."
+        )
+        self.document.add_paragraph(text, style='Normal')
+
+        conc_unit = self.project_data.get("concentration_unit", "unit")
+        headers = [("conc_id", "Group ID"), ("conc_value", self._conc_header(conc_unit)),
+                   ("assigned", "Assigned"), ("entered", "Entered"),
+                   ("carried_forward", "Carried forward"), ("unrecorded", "No row"),
+                   ("absent_imputed", "Absent imputed"),
+                   ("absent_excluded", "Absent excluded"), ("scored", "Scored")]
+        self.table_count += 1
+        p = self.document.add_paragraph(
+            f"Table {self.table_count}. Wells entering the analysis at {self._analysis_hpf()} "
+            "hours post-fertilization, by concentration group."
+        )
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_after = Pt(6)
+        doc_table = self.document.add_table(rows=1, cols=len(headers))
+        doc_table.style = 'Table Grid'
+        for i, (_, label) in enumerate(headers):
+            doc_table.cell(0, i).text = label
+        for _, row in rows.iterrows():
+            cells = doc_table.add_row().cells
+            for i, (key, _) in enumerate(headers):
+                value = row[key]
+                if key == "conc_value":
+                    cells[i].text = f"{value:.4f}".rstrip('0').rstrip('.')
+                else:
+                    cells[i].text = str(value)
+        self._style_table(doc_table)
+
+    def _add_plate_section(self) -> None:
+        """Deaths per plate within each group, and whether the plates agree."""
+        plates = self.analysis_results.get("plate_table")
+        tests = self.analysis_results.get("plate_heterogeneity")
+        if plates is None or plates.empty or tests is None or not (tests["plates"] > 1).any():
+            return
+
+        self._results_sub += 1
+        self.document.add_heading(
+            f"{self._results_no}.{self._results_sub} Replicate Plates", level=2
+        )
+        testable = tests[tests["p_holm"].notna()]
+        flagged = testable[testable["p_holm"].astype(float) < 0.05]
+        multi_plate = int((tests["plates"] > 1).sum())
+        sentence = (
+            "Wells were pooled by concentration group across plates. Deaths per plate were "
+            "compared within each group by a permutation chi-square test, Holm-adjusted "
+            "across groups. "
+        )
+        if testable.empty:
+            sentence += (
+                "No group could be tested: every group on more than one plate had no deaths "
+                "or no survivors."
+            )
+        else:
+            sentence += (
+                f"{len(testable)} of {multi_plate} groups on more than one plate had both "
+                "deaths and survivors and could be tested. "
+            )
+            if len(flagged):
+                names = ", ".join(str(g) for g in flagged["conc_id"])
+                sentence += f"The plates differed in {names}."
+            else:
+                sentence += "No tested group showed a difference between plates."
+        self.document.add_paragraph(sentence, style='Normal')
+
+        conc_unit = self.project_data.get("concentration_unit", "unit")
+        self.table_count += 1
+        p = self.document.add_paragraph(
+            f"Table {self.table_count}. Dead of scored wells on each plate, by concentration group."
+        )
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_after = Pt(6)
+        table = self.document.add_table(rows=1, cols=4)
+        table.style = 'Table Grid'
+        for i, label in enumerate(["Group ID", self._conc_header(conc_unit),
+                                   "Dead / scored by plate", "p (Holm)"]):
+            table.cell(0, i).text = label
+        for _, row in tests.iterrows():
+            group = plates[plates["conc_id"] == row["conc_id"]]
+            cells = table.add_row().cells
+            cells[0].text = str(row["conc_id"])
+            cells[1].text = f"{row['conc_value']:.4f}".rstrip('0').rstrip('.')
+            cells[2].text = "; ".join(
+                f"plate {int(r['plate'])}: {int(r['dead'])}/{int(r['scored'])}"
+                for _, r in group.iterrows()
+            )
+            cells[3].text = (f"{float(row['p_holm']):.3g}"
+                             if row["p_holm"] is not None and row["p_holm"] == row["p_holm"]
+                             else "n/a")
+        self._style_table(table)
+
+    def _conc_basis(self) -> str:
+        return (self.analysis_results.get("concentration_basis")
+                or self.project_data.get("concentration_basis", CONCENTRATION_BASIS_NOMINAL))
+
+    def _conc_header(self, conc_unit: str) -> str:
+        if self._conc_basis() == CONCENTRATION_BASIS_MEASURED:
+            return f"Conc. ({conc_unit}; measured where recorded)"
+        return f"Conc. ({conc_unit})"
+
+    def _resolved_substance_groups(self) -> List[Dict[str, Any]]:
+        """Substance groups with the value used for estimation.
+
+        The analysis resolved these when it ran, so the report cannot disagree with
+        it about what was estimated; the snapshot is the fallback for results that
+        carry no table.
+        """
+        groups = self.analysis_results.get("concentration_table")
+        if not groups:
+            snapshot = self.project_data.get("concentration_settings", {}).get("concentrations", [])
+            groups = resolve_concentrations(snapshot, self._conc_basis())
+        return [c for c in groups if c.get("type") == "Substrate"]
+
+    def _basis_text(self, resolved: List[Dict[str, Any]]) -> str:
+        """Which concentrations the endpoints rest on, without a final stop; empty if none were measured."""
+        if not any(c["measured_value"] is not None for c in resolved):
+            return ""
+        if self._conc_basis() != CONCENTRATION_BASIS_MEASURED:
+            return "Endpoints were estimated on the nominal concentrations"
+        used = sum(1 for c in resolved if c["basis_used"] == CONCENTRATION_BASIS_MEASURED)
+        return (
+            f"Endpoints were estimated on the measured concentrations ({used} of {len(resolved)} groups"
+            + ("; the nominal value was used for the others" if used < len(resolved) else "")
+            + ")"
+        )
+
+    def _add_measured_concentrations(self, conc_unit: str) -> None:
+        """Methods: the analytical measurements, the basis and the table of both values."""
+        resolved = self._resolved_substance_groups()
+        text = self._basis_text(resolved)
+        if not text:
+            return
+        measured = sum(1 for c in resolved if c["measured_value"] is not None)
+        self.document.add_paragraph(
+            f"Concentrations were also measured analytically in {measured} of "
+            f"{len(resolved)} groups. {text}."
+        )
+        self._add_concentration_table(resolved, conc_unit)
+
+    def _add_concentration_basis_to_results(self, conc_unit: str) -> None:
+        """Results: the basis again, with the table when Methods was left out."""
+        resolved = self._resolved_substance_groups()
+        text = self._basis_text(resolved)
+        if not text:
+            return
+        if self._wants("methods") and self._concentration_table_no:
+            self.document.add_paragraph(f"{text}; see Table {self._concentration_table_no}.")
+            return
+        measured = sum(1 for c in resolved if c["measured_value"] is not None)
+        self.document.add_paragraph(
+            f"Concentrations were also measured analytically in {measured} of "
+            f"{len(resolved)} groups. {text}."
+        )
+        self._add_concentration_table(resolved, conc_unit)
+
+    def _add_concentration_table(self, resolved: List[Dict[str, Any]], conc_unit: str) -> None:
+        self.table_count += 1
+        self._concentration_table_no = self.table_count
+        p = self.document.add_paragraph(
+            f"Table {self.table_count}. Nominal and measured concentrations ({conc_unit}) "
+            "and the value used for estimation."
+        )
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_after = Pt(6)
+        table = self.document.add_table(rows=1, cols=5)
+        table.style = 'Table Grid'
+        for i, label in enumerate(["Group ID", "Nominal", "Measured", "Deviation (%)",
+                                   "Used for estimation"]):
+            table.cell(0, i).text = label
+        for c in resolved:
+            cells = table.add_row().cells
+            cells[0].text = str(c["id"])
+            cells[1].text = f"{c['nominal_value']:.4f}".rstrip('0').rstrip('.')
+            cells[2].text = (f"{c['measured_value']:.4f}".rstrip('0').rstrip('.')
+                             if c["measured_value"] is not None else "not measured")
+            cells[3].text = (f"{c['deviation_pct']:+.1f}" if c["deviation_pct"] is not None else "—")
+            cells[4].text = ("Nominal (measured value not above zero)"
+                             if c.get("measured_unusable") else c["basis_used"].capitalize())
+        self._style_table(table)
+
     def _add_unevaluable_groups_note(self) -> None:
         """Record any group the statistics excluded for want of a scored embryo.
 
@@ -794,11 +1034,15 @@ class ReportGenerator:
             for note in water_notes + plate_notes:
                 self.document.add_paragraph(note, style='Normal')
 
+        self._add_data_handling_section()
+        self._add_plate_section()
+
         self._results_sub += 1
         self.document.add_heading(
             f"{self._results_no}.{self._results_sub} Lethal Effects and Calculated Endpoints",
             level=2,
         )
+        self._add_concentration_basis_to_results(self.project_data.get("concentration_unit", "unit"))
         self.document.add_paragraph(
             f"Cumulative mortality and other sublethal effects were recorded at {self._analysis_hpf()} hours post-fertilization. "
             "The data are summarized in the table below."
@@ -853,6 +1097,11 @@ class ReportGenerator:
                 f"The No Observed Effect Concentration (NOEC) was {noec_text}, "
                 f"and the Lowest Observed Effect Concentration (LOEC) was {loec_text}.{abbott_note}"
             )
+
+        if lc50_is_numeric:
+            warnings = range_warnings(lc50_results)
+            if warnings:
+                self.document.add_paragraph(" ".join(warnings))
 
         self._add_mortality_bounds_sentence()
         self._add_tsk_sentence()
@@ -1016,7 +1265,7 @@ class ReportGenerator:
                     row = {
                         "Day": int(day), "Plate": int(plate_idx), "Well": well_id,
                         "Group": group_id, "Conc.": conc_info.get('value', 'N/A'),
-                        "Status": data.get("status", "Normal"),
+                        "Status": status_label(data.get("status", "Normal")),
                         "Hatched": "Yes" if data.get("status") in HATCHED_STATUSES else "No",
                         "Malformations": ", ".join(data.get("sublethal_conditions", [])),
                         "Notes": data.get("notes", "")
@@ -1189,7 +1438,7 @@ class ReportGenerator:
                     .get(str(meta["plate"]), {})
                     .get(meta["well"], {})
                 )
-                status = well_info.get("status", "")
+                status = status_label(well_info.get("status", ""))
                 conditions = well_info.get("sublethal_conditions", [])
                 status_str = f"; Status: {status}" if status else ""
                 cond_str = f"; Conditions: {', '.join(conditions)}" if conditions else ""
@@ -1413,7 +1662,7 @@ class ReportGenerator:
 
         table = self.document.add_table(rows=1, cols=len(cols_to_show))
         table.style = 'Table Grid'
-        header_map = {"conc_value": f"Conc. ({conc_unit})", "total": "N assigned",
+        header_map = {"conc_value": self._conc_header(conc_unit), "total": "N assigned",
                       "n_scored": "N scored", "dead": "Dead"}
         for i, col_name in enumerate(report_df.columns):
             table.cell(0, i).text = header_map.get(col_name, col_name)
@@ -1653,6 +1902,9 @@ class ReportGenerator:
                 f"The median effect concentration for malformation (EC50) was {ec50} {conc_unit}, giving a "
                 f"teratogenic index (TI = LC50/EC50) of {ti_val}. {ti.get('interpretation', '')}"
             )
+            extrapolation = ec50_warnings(ti)
+            if extrapolation:
+                self.document.add_paragraph(" ".join(extrapolation))
 
         pooled = self.analysis_results.get("sublethal_stats", {}).get("pooled", {})
         loec = pooled.get("loec")
@@ -1707,12 +1959,13 @@ class ReportGenerator:
 
         for _, r in rows.iterrows():
             k, n = int(r["dead"]), int(evaluable_n(r))
-            c, lo, hi = wilson_ci(k, n)
+            _centre, lo, hi = wilson_ci(k, n)
+            observed = k / n * 100.0 if n else 0.0
             or_, or_lo, or_hi = odds_ratio_ci(k, n, ctrl_dead, ctrl_total)
             conc_txt = f"{r['conc_value']:.4f}".rstrip("0").rstrip(".")
             cells = table.add_row().cells
             cells[0].text = conc_txt
-            cells[1].text = f"{c:.1f} ({lo:.1f}–{hi:.1f})"
+            cells[1].text = f"{observed:.1f} ({lo:.1f}–{hi:.1f})"
             cells[2].text = (f"{or_:.2f} ({or_lo:.2f}–{or_hi:.2f})"
                              if or_ == or_ else "—")  # nan check
         self._style_table(table)
@@ -1761,23 +2014,35 @@ class ReportGenerator:
                 cells[1].text = "not estimable"
                 cells[2].text = "—"
             else:
-                cells[1].text = f"{entry['lc50_numeric']:.4f}"
-                cells[2].text = format_ci_range(entry.get("ci_low"), entry.get("ci_high"))
+                beyond = entry.get("range_flag") not in (None, RANGE_WITHIN)
+                cells[1].text = f"{entry['lc50_numeric']:.4f}" + ("*" if beyond else "")
+                ci_text = format_ci_range(entry.get("ci_low"), entry.get("ci_high"))
+                limit_beyond = any(entry.get(k) not in (None, RANGE_WITHIN)
+                                   for k in ("ci_low_flag", "ci_high_flag"))
+                cells[2].text = ci_text + ("*" if limit_beyond else "")
             cells[3].text = str(entry.get("model") or "—")
             tsk = entry.get("tsk_numeric")
             cells[4].text = f"{tsk:.4f}" if tsk is not None else "—"
             cells[5].text = str(entry.get("n_groups", ""))
 
         self._style_table(table, font_size=Pt(9))
+        any_beyond = any(any(e.get(k) not in (None, RANGE_WITHIN)
+                             for k in ("range_flag", "ci_low_flag", "ci_high_flag")) for e in series)
+        if any_beyond:
+            self.document.add_paragraph(
+                "* The estimate or a limit of its interval lies outside the concentrations "
+                "tested and is an extrapolation."
+            )
 
         figure = self.analysis_results.get("lc50_timeseries_figure")
         if figure is not None:
-            self._add_plot_to_document(
-                figure,
-                caption="LC50 of Danio rerio embryos as a function of exposure time. "
-                        "Error bars are bootstrap 95% confidence intervals.",
-                width=Inches(3.5),
-            )
+            caption = ("LC50 of Danio rerio embryos as a function of exposure time. "
+                       "Error bars are bootstrap 95% confidence intervals.")
+            if any_beyond:
+                caption += (" Open markers: the estimate or a limit of its interval lies outside "
+                            "the concentrations tested; dotted line: the limit of the tested range "
+                            "that is crossed.")
+            self._add_plot_to_document(figure, caption=caption, width=Inches(3.5))
 
     def _add_sublethal_stats_section(self) -> None:
         stats = self.analysis_results.get("sublethal_stats", {})

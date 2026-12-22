@@ -233,6 +233,26 @@ def _migrate_v13_to_v14(conn: sqlite3.Connection) -> None:
             raise
 
 
+def _migrate_v14_to_v15(conn: sqlite3.Connection) -> None:
+    """Add the absent-well policy and the measured-concentration columns.
+
+    Existing projects get 'majority', the only absent rule earlier versions
+    applied, no measured values and the nominal basis, so no stored result
+    changes. A project that never saved analysis settings has no row to alter and
+    reads the default.
+    """
+    for statement in (
+        "ALTER TABLE analysis_settings ADD COLUMN absent_policy TEXT NOT NULL DEFAULT 'majority'",
+        "ALTER TABLE concentration_groups ADD COLUMN measured_value REAL",
+        "ALTER TABLE project ADD COLUMN concentration_basis TEXT NOT NULL DEFAULT 'nominal'",
+    ):
+        try:
+            conn.execute(statement)
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e).lower():
+                raise
+
+
 # Map target_version → migration function
 # Add new entries here as the schema evolves.
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
@@ -250,6 +270,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     12: _migrate_v11_to_v12,
     13: _migrate_v12_to_v13,
     14: _migrate_v13_to_v14,
+    15: _migrate_v14_to_v15,
 }
 
 

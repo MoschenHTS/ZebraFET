@@ -92,6 +92,8 @@ def _endpoints_table(results: Dict[str, Any], project_data: Dict[str, Any]) -> p
 
     rows: List[Dict[str, Any]] = [
         {"endpoint": "Analysis day", "value": results.get("analysis_day"), "unit": "day"},
+        {"endpoint": "Concentration basis", "value": results.get("concentration_basis"), "unit": ""},
+        {"endpoint": "Absent-well policy", "value": results.get("absent_policy"), "unit": ""},
         {"endpoint": "Analysis time", "value": (results.get("analysis_day") or 0) * 24, "unit": "hpf"},
         {"endpoint": "Model", "value": (lc50.get("model_info") or {}).get("display_name"), "unit": ""},
         {"endpoint": "Curve weighting", "value": lc50.get("weighting"), "unit": ""},
@@ -101,6 +103,9 @@ def _endpoints_table(results: Dict[str, Any], project_data: Dict[str, Any]) -> p
         {"endpoint": "LC50", "value": lc50.get("lc50_numeric"), "unit": unit},
         {"endpoint": "LC50 CI lower", "value": lc50.get("ci_low"), "unit": unit},
         {"endpoint": "LC50 CI upper", "value": lc50.get("ci_high"), "unit": unit},
+        {"endpoint": "LC50 position relative to tested range", "value": lc50.get("range_flag"), "unit": ""},
+        {"endpoint": "LC50 CI lower position", "value": lc50.get("ci_low_flag"), "unit": ""},
+        {"endpoint": "LC50 CI upper position", "value": lc50.get("ci_high_flag"), "unit": ""},
         {"endpoint": "Slope", "value": lc50.get("slope"), "unit": ""},
         {"endpoint": "R squared", "value": lc50.get("r_squared"), "unit": ""},
         {"endpoint": "LC50 (Spearman-Karber)", "value": tsk.get("lc50_numeric"), "unit": unit},
@@ -120,7 +125,10 @@ def _endpoints_table(results: Dict[str, Any], project_data: Dict[str, Any]) -> p
         {"endpoint": "Sublethal NOEC", "value": sublethal.get("noec_numeric"), "unit": unit},
         {"endpoint": "Sublethal LOEC", "value": sublethal.get("loec_numeric"), "unit": unit},
         {"endpoint": "EC50 malformation", "value": ti.get("ec50_numeric"), "unit": unit},
+        {"endpoint": "EC50 malformation position relative to tested range",
+         "value": ti.get("ec50_range_flag"), "unit": ""},
         {"endpoint": "Teratogenic index", "value": ti.get("ti_numeric"), "unit": ""},
+        {"endpoint": "Teratogenic index extrapolated", "value": ti.get("ti_extrapolated"), "unit": ""},
         {"endpoint": "Control mortality", "value": results.get("control_pct"), "unit": "%"},
         {"endpoint": "Reference control", "value": results.get("control_mode"), "unit": ""},
         {"endpoint": "Abbott correction applied", "value": results.get("abbott_applied"), "unit": ""},
@@ -178,6 +186,21 @@ def _effect_size_table(results: Dict[str, Any]) -> Optional[pd.DataFrame]:
     return pd.DataFrame(rows) if rows else None
 
 
+def _concentration_table(results: Dict[str, Any]) -> Optional[pd.DataFrame]:
+    """Nominal and measured value of every group and the one used for estimation."""
+    groups = results.get("concentration_table")
+    if not groups:
+        return None
+    return pd.DataFrame([
+        {"group_id": c["id"], "group_type": c.get("type"),
+         "nominal": c["nominal_value"], "measured": c["measured_value"],
+         "deviation_pct": c["deviation_pct"], "used_for_estimation": c["basis_used"],
+         "concentration_basis": results.get("concentration_basis"),
+         "note": "measured value not above zero" if c.get("measured_unusable") else ""}
+        for c in groups
+    ])
+
+
 def _timeseries_table(results: Dict[str, Any]) -> Optional[pd.DataFrame]:
     series = results.get("lc50_timeseries")
     if not series:
@@ -186,6 +209,9 @@ def _timeseries_table(results: Dict[str, Any]) -> Optional[pd.DataFrame]:
         {
             "day": e["day"], "hpf": e["hpf"], "lc50": e["lc50_numeric"],
             "ci_lower": e.get("ci_low"), "ci_upper": e.get("ci_high"),
+            "lc50_position": e.get("range_flag"),
+            "ci_lower_position": e.get("ci_low_flag"),
+            "ci_upper_position": e.get("ci_high_flag"),
             "model": e.get("model"), "slope": e.get("slope"),
             "r_squared": e.get("r_squared"), "dose_groups": e.get("n_groups"),
             "lc50_spearman_karber": e.get("tsk_numeric"),
@@ -240,6 +266,10 @@ def export_analysis(results: Dict[str, Any], project_data: Dict[str, Any],
         "sublethal_tests": _sublethal_table(results),
         "effect_sizes": _effect_size_table(results),
         "lc50_timeseries": _timeseries_table(results),
+        "data_handling": results.get("data_handling"),
+        "concentrations": _concentration_table(results),
+        "plates": results.get("plate_table"),
+        "plate_heterogeneity": results.get("plate_heterogeneity"),
     }
     for name, table in tables.items():
         _write(table, out_dir, f"{name}.csv", written)

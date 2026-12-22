@@ -232,7 +232,7 @@ class ProjectManager:
         allowed = {
             "project_name", "main_researcher", "substance",
             "concentration_unit", "start_date", "num_days",
-            "num_plates", "plate_format", "report_notes",
+            "num_plates", "plate_format", "report_notes", "concentration_basis",
         }
         to_set = {k: v for k, v in fields.items() if k in allowed}
         if not to_set:
@@ -377,6 +377,7 @@ class ProjectManager:
         "abbott": 0,
         "control_mode": "pooled",
         "noec_correction": "holm",
+        "absent_policy": "majority",
     }
 
     def get_analysis_settings(self) -> Dict[str, Any]:
@@ -457,11 +458,13 @@ class ProjectManager:
                 self._conn.execute(
                     """
                     INSERT INTO concentration_groups
-                        (id, type, value, replicates, wells, per_plate, color, sort_order)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        (id, type, value, measured_value, replicates, wells, per_plate,
+                         color, sort_order)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         type       = excluded.type,
                         value      = excluded.value,
+                        measured_value = excluded.measured_value,
                         replicates = excluded.replicates,
                         wells      = excluded.wells,
                         per_plate  = excluded.per_plate,
@@ -469,7 +472,7 @@ class ProjectManager:
                         sort_order = excluded.sort_order
                     """,
                     (
-                        c["id"], c["type"], c.get("value", 0),
+                        c["id"], c["type"], c.get("value", 0), c.get("measured_value"),
                         c.get("replicates", 1), c.get("wells", 4),
                         1 if c.get("per_plate", False) else 0,
                         c.get("color", "#3498db"), i,
@@ -715,11 +718,10 @@ class ProjectManager:
             (day,),
         ).fetchall()
 
-        # Impute "Absent (use majority)" wells to the majority status of their
-        # concentration group (same rule the analysis pipeline applies via
-        # results_analysis_widget), so absent wells are counted identically here.
+        # The same policy as the analysis, so a well is counted identically here
+        # and in the results.
         import pandas as pd
-        from src.core.biostatistics import impute_absent_as_majority
+        from src.core.biostatistics import apply_absent_policy
 
         records = [
             {
@@ -737,7 +739,9 @@ class ProjectManager:
         df = pd.DataFrame(records)
         # Two-column group_cols mirrors the production call site so the groupby
         # key shape matches the function's internal tuple() lookup.
-        df = impute_absent_as_majority(df, STATUS_ABSENT, group_cols=("day", "conc_id"))
+        df = apply_absent_policy(df, STATUS_ABSENT,
+                                 self.get_analysis_settings()["absent_policy"],
+                                 group_cols=("day", "conc_id"))
 
         for row in df.itertuples(index=False):
             bucket = results[row.conc_id]
@@ -1302,7 +1306,7 @@ class ProjectManager:
         rows = self._conn.execute(
             """
             SELECT
-                wo.day, wo.plate_index, wo.well_id, wo.status, wo.notes,
+                wo.day, wo.plate_index, wo.well_id, wo.status, wo.notes, wo.auto_filled,
                 pl.conc_id,
                 cg.type AS conc_type,
                 cg.value AS conc_value,
@@ -1340,6 +1344,7 @@ class ProjectManager:
             "num_plates": info.get("num_plates", 1),
             "report_notes": info.get("report_notes", ""),
             "carry_sublethal": bool(info.get("carry_sublethal", 0)),
+            "concentration_basis": info.get("concentration_basis", "nominal"),
             "completed_days": self.get_completed_days(),
             "substance_details": self.get_substance_details(),
             "test_conditions": self.get_test_conditions(),

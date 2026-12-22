@@ -162,10 +162,23 @@ jobs:
 
             ## What's New
 
-            **Statistics**
-            - With Abbott's correction switched off, the 95% confidence interval of the LC50 no longer applies the correction to its resamples when the control has deaths. The interval now matches the reported LC50, which is fitted to uncorrected mortality. This also applies to the daily LC50 series. Results with the correction on, or with no control deaths, are unchanged. (#1)
+            **Data handling**
+            - Absent wells follow a rule you choose: the group majority (the default), exclusion, or counting them as alive or as dead. A group with every well absent is excluded and flagged.
+            - The Data Handling tab of the results shows, for each day and group, how many wells were entered, carried forward, absent or without a row, how many were imputed or excluded, and how many were scored. The report carries the same table.
+            - A well without a row counts as an unchanged live embryo once the day is finalized, and is left out, with a notice, while the day is open.
 
-            The notes for 2.3.0 are on the [v2.3.0 release](https://github.com/MoschenHTS/ZebraFET/releases/tag/v2.3.0).
+            **Statistics**
+            - An LC50 or an interval limit outside the tested concentrations, in the results, the daily series and the report, is labelled as an extrapolation. The EC50 for malformation and the teratogenic index are flagged in the same way.
+            - Deaths are tabulated per plate within each concentration group and compared with a permutation chi-square test (10,000 permutations, Holm adjustment); the report says how many groups could be tested.
+
+            **Concentrations**
+            - Each substance group takes an optional measured concentration beside its nominal value. The setting Estimate endpoints on, above the concentration table, chooses which one the analysis, exports and report use. A measured value that is not above zero is kept and explained, and the nominal value is used. The report lists nominal, measured, deviation and the value used. (schema 15)
+
+            **Other**
+            - The experiment view shows Live and Dead on the wells, and the button for absent wells is labelled Absent.
+            - docs/sensitivity.py reproduces the sensitivity analysis of the example project; the user manual was rewritten. (#2)
+
+            The notes for 2.3.1 and earlier are on the [releases page](https://github.com/MoschenHTS/ZebraFET/releases).
 
             ### Upgrading
             Download and run the installer for your platform. Your existing projects and settings are preserved — projects from earlier versions migrate automatically on first open.

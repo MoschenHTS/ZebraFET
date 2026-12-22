@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use ZebraFET in your research, please cite it using the metadata below."
 type: software
 title: "ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)"
-version: "2.3.1"
-date-released: "2026-12-11"
+version: "2.4.0"
+date-released: "2026-12-22"
 doi: "10.5281/zenodo.20183712"
 identifiers:
   - type: other
@@ -14,7 +14,7 @@ repository-code: "https://github.com/MoschenHTS/ZebraFET"
 url: "https://doi.org/10.5281/zenodo.20183712"
 authors:
   - family-names: Moschen
-    given-names: Henrique Tamanini Silva
+    given-names: Henrique Tamanini S.
     orcid: "https://orcid.org/0000-0002-1920-8915"
     email: henriquetamanini@icloud.com
     affiliation: "Toxinology Laboratory, Center for Molecular Biotechnology, University of Brasília (UnB), Brasília, DF, Brazil"
@@ -23,7 +23,7 @@ authors:
     given-names: Jeanini
     affiliation: "Laboratory of Bioenergetics and Metabolism, Department of Genetics and Morphology, Institute of Biology, University of Brasília (UnB), Brasília, DF, Brazil"
   - family-names: Matos
-    given-names: Vinicius de Faria
+    given-names: Vinícius de Faria
     affiliation: "Laboratory of Bioenergetics and Metabolism, Department of Genetics and Morphology, Institute of Biology, University of Brasília (UnB), Brasília, DF, Brazil"
   - family-names: Liberal
     given-names: Clara Helena Cubas
@@ -36,6 +36,7 @@ authors:
     affiliation: "Brazilian National Institute of Science and Technology on Neuroimmunomodulation, Oswaldo Cruz Foundation, Rio de Janeiro, RJ, Brazil"
   - family-names: Goulart
     given-names: Jair Trapé
+    orcid: "https://orcid.org/0000-0003-0737-1077"
     affiliation: "Laboratory of Bioenergetics and Metabolism, Department of Genetics and Morphology, Institute of Biology, University of Brasília (UnB), Brasília, DF, Brazil"
 keywords:
   - zebrafish

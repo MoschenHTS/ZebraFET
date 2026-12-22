@@ -99,7 +99,7 @@ Report bugs and ask questions through [GitHub Issues](https://github.com/Moschen
 
 If you use ZebraFET in your research, please cite:
 
-> Moschen, H. T. S., Zimerman, J., Matos, V. F., Liberal, C. H. C., Bellozi, P. M. Q., de Bem, A. F., & Goulart, J. T. (2026). *ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)* (v2.3.1). Zenodo. https://doi.org/10.5281/zenodo.20183712
+> Moschen, H. T. S., Zimerman, J., Matos, V. F., Liberal, C. H. C., Bellozi, P. M. Q., de Bem, A. F., & Goulart, J. T. (2026). *ZebraFET — Standardized Zebrafish Embryo Toxicity Test Assistant (OECD TG 236)* (v2.4.0). Zenodo. https://doi.org/10.5281/zenodo.20183712
 
 Or use the metadata in [CITATION.cff](CITATION.cff) and [codemeta.json](codemeta.json). The DOI
 above is the Zenodo concept DOI and always resolves to the current release.
@@ -112,7 +112,7 @@ ZebraFET is developed and maintained by **Henrique Tamanini S. Moschen**
 ([ORCID 0000-0002-1920-8915](https://orcid.org/0000-0002-1920-8915)), Toxinology Laboratory,
 Center for Molecular Biotechnology, University of Brasília (UnB), Brazil.
 
-Co-authors: Jeanini Zimerman, Vinicius de Faria Matos, Clara Helena Cubas Liberal,
+Co-authors: Jeanini Zimerman, Vinícius de Faria Matos, Clara Helena Cubas Liberal,
 Paula Maria Quaglio Bellozi (Laboratory of Bioenergetics and Metabolism, Institute of Biology,
 University of Brasília), Andreza Fabro de Bem (Brazilian National Institute of Science and
 Technology on Neuroimmunomodulation, Oswaldo Cruz Foundation), and Jair Trapé Goulart

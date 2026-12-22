@@ -516,12 +516,14 @@ class ProjectCreationPage(QWidget):
             item = self.table.item(row, 0)
             if id_counts[item.text()] > 1:
                 item.setBackground(QBrush(QColor("#9b212a")))
+                item.setForeground(QBrush(Qt.white))
                 item.setToolTip(
                     f"Duplicate group ID: '{item.text()}' is used by "
                     f"{id_counts[item.text()]} rows. Each group needs its own ID."
                 )
             else:
                 item.setBackground(QBrush(Qt.transparent))
+                item.setData(Qt.ForegroundRole, None)
                 item.setToolTip("")
 
     def _set_field_validity(self, widget: QWidget, is_valid: bool, message: str = "") -> None:

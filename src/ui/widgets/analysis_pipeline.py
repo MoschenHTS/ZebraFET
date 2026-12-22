@@ -24,7 +24,9 @@ from src.ui.plot_style import (apply_style, PUB_COLORS,
                                style_axes_ticks, get_malformation_colors)
 from src.core.biostatistics import (logistic_function, calculate_lc50_robust,
                                     select_best_model_lc50, calculate_noec_loec_with_correction,
-                                    impute_absent_as_majority, abbott_correct,
+                                    apply_absent_policy, data_handling_table, plate_heterogeneity,
+                                    resolve_concentrations,
+                                    abbott_correct,
                                     pooled_control_mortality_pct, cochran_armitage_trend_test,
                                     wilson_ci, sublethal_endpoint_stats,
                                     calculate_teratogenic_index, format_with_unit,
@@ -33,13 +35,14 @@ from src.core.biostatistics import (logistic_function, calculate_lc50_robust,
                                     CONTROL_MODE_NEGATIVE, CONTROL_MODE_SOLVENT,
                                     NOEC_CORRECTION_HOLM, NOEC_CORRECTION_BONFERRONI,
                                     NOEC_CORRECTION_LABELS, NOEC_CORRECTION_SHORT_LABELS,
-                                    trimmed_spearman_karber)
+                                    trimmed_spearman_karber, RANGE_WITHIN, RANGE_ABOVE, RANGE_BELOW)
 from src.core.constants import (
     STATUS_DEAD_EMBRYO as STATUS_EMBRYO_DEAD,
     STATUS_DEAD_HATCHED as STATUS_HATCHED_DEAD,
     STATUS_LIVE_EMBRYO as STATUS_EMBRYO_ALIVE,
     STATUS_LIVE_HATCHED as STATUS_HATCHED_ALIVE,
-    STATUS_ABSENT,
+    STATUS_ABSENT, ABSENT_POLICY_MAJORITY, CONCENTRATION_BASIS_NOMINAL,
+    CONCENTRATION_BASIS_MEASURED,
     DEAD_STATUSES, LIVE_STATUSES, HATCHED_STATUSES, CONDITION_SEPARATOR,
 )
 from src.ui.typography import scaled_pt
@@ -87,11 +90,14 @@ class AnalysisWorker(QObject):
                  mode: str = "LL4", bottom: float = None, top: float = None,
                  abbott: bool = False, control_mode: str = CONTROL_MODE_POOLED,
                  noec_correction: str = NOEC_CORRECTION_HOLM,
-                 with_timeseries: bool = False):
+                 with_timeseries: bool = False,
+                 absent_policy: str = ABSENT_POLICY_MAJORITY):
         super().__init__()
         self.obs_rows = obs_rows
         self.plate_layout = plate_layout
-        self.concentrations = concentrations
+        self.concentration_basis = (project_info or {}).get(
+            "concentration_basis", CONCENTRATION_BASIS_NOMINAL)
+        self.concentrations = resolve_concentrations(concentrations, self.concentration_basis)
         self.project_info = project_info
         self.day_selection = day_selection
         self.mode = mode
@@ -101,6 +107,7 @@ class AnalysisWorker(QObject):
         self.control_mode = control_mode
         self.noec_correction = noec_correction
         self.with_timeseries = with_timeseries
+        self.absent_policy = absent_policy
         self._cancelled = False
 
     def cancel(self) -> None:
@@ -133,6 +140,13 @@ class AnalysisWorker(QObject):
             (summary_df, statistical_df, plot_data_mortality, count_data,
              control_counts, abbott_on, control_pct) = self._prepare_day(day_df, day)
             results['summary_df'] = summary_df
+            results['absent_policy'] = self.absent_policy
+            results['concentration_basis'] = self.concentration_basis
+            results['concentration_table'] = self.concentrations
+            results['data_handling'] = self._data_handling(df)
+            results['plate_table'], results['plate_heterogeneity'] = plate_heterogeneity(
+                df[df['day'] == day]
+            )
             if self._cancelled:
                 return
 
@@ -193,6 +207,7 @@ class AnalysisWorker(QObject):
                 top=fitted_model.get("top"),
                 abbott=abbott_on,
                 control_mode=self.control_mode,
+                lc50_range_flag=lc50_results.get("range_flag"),
             )
             if self._cancelled:
                 return
@@ -248,6 +263,7 @@ class AnalysisWorker(QObject):
                 "conc_type": row.get("conc_type", "N/A"),
                 "conc_value": row.get("conc_value", 0),
                 "status": row.get("status", STATUS_EMBRYO_ALIVE),
+                "auto_filled": int(row.get("auto_filled") or 0),
                 "sublethal": sublethal_list,
             })
 
@@ -256,13 +272,54 @@ class AnalysisWorker(QObject):
 
         df = pd.DataFrame(records)
         df['sublethal'] = df['sublethal'].apply(lambda x: x if isinstance(x, list) else [])
-        # Impute absent wells as the majority status of their group before scoring
-        df = impute_absent_as_majority(df, STATUS_ABSENT, group_cols=("day", "conc_id"))
+        if self.concentration_basis == CONCENTRATION_BASIS_MEASURED:
+            used = {c["id"]: c["value"] for c in self.concentrations}
+            df['conc_value'] = df['conc_id'].map(used).fillna(df['conc_value'])
+        df['status_recorded'] = df['status']
+        df = apply_absent_policy(df, STATUS_ABSENT, self.absent_policy,
+                                 group_cols=("day", "conc_id"))
         df['dead'] = df['status'].isin(DEAD_STATUSES).astype(int)
         df['live'] = df['status'].isin(LIVE_STATUSES).astype(int)
         df['hatched'] = df['status'].isin(HATCHED_STATUSES).astype(int)
         df['malformed'] = df['sublethal'].apply(lambda x: 1 if x else 0)
         return df
+
+    def leave_one_plate_out(self, df: pd.DataFrame, day: int) -> list:
+        """LC50 refitted with each plate removed in turn, on the analysed day.
+
+        The layout is narrowed with the observations: a group's assigned wells set
+        its denominator on a finalized day, so removing rows alone would turn the
+        dropped plate's wells into unrecorded live embryos.
+        """
+        full_layout = self.plate_layout
+        out = []
+        try:
+            for plate in sorted(int(p) for p in df.loc[df['day'] == day, 'plate'].unique()):
+                self.plate_layout = {p: w for p, w in full_layout.items() if int(p) != plate}
+                day_df = df[(df['day'] == day) & (df['plate'] != plate)]
+                if day_df.empty:
+                    continue
+                (_summary, _stat, plot_data, count_data,
+                 control_counts, _abbott, _pct) = self._prepare_day(day_df, day)
+                lc50 = self._calculate_lc50(plot_data, count_data, control_counts)
+                out.append({"plate_left_out": plate,
+                            "lc50_numeric": lc50.get("lc50_numeric"),
+                            "ci_low": lc50.get("ci_low"), "ci_high": lc50.get("ci_high")})
+        finally:
+            self.plate_layout = full_layout
+        return out
+
+    def _data_handling(self, df: pd.DataFrame) -> pd.DataFrame:
+        groups = pd.DataFrame(self.concentrations or [])
+        if groups.empty:
+            return pd.DataFrame()
+        groups = groups.rename(columns={"id": "conc_id", "type": "conc_type",
+                                        "value": "conc_value"})
+        return data_handling_table(
+            df, groups[["conc_id", "conc_type", "conc_value"]],
+            self._assigned_wells_per_group(),
+            self.project_info.get("completed_days"), STATUS_ABSENT,
+        )
 
     def _aggregate_daily_data(self, day_df: pd.DataFrame, day: int) -> pd.DataFrame:
         """Per-group counts for *day*, whose rows are *day_df*.
@@ -522,6 +579,11 @@ class AnalysisWorker(QObject):
                 "lc50_numeric": lc50.get("lc50_numeric"),
                 "ci_low": lc50.get("ci_low"),
                 "ci_high": lc50.get("ci_high"),
+                "range_flag": lc50.get("range_flag"),
+                "ci_low_flag": lc50.get("ci_low_flag"),
+                "ci_high_flag": lc50.get("ci_high_flag"),
+                "tested_min": lc50.get("tested_min"),
+                "tested_max": lc50.get("tested_max"),
                 "model": lc50.get("model_info", {}).get("display_name", "—"),
                 "slope": lc50.get("slope"),
                 "r_squared": lc50.get("r_squared"),
@@ -742,6 +804,31 @@ class AnalysisWorker(QObject):
                     ecolor='black', elinewidth=0.6, capsize=2, zorder=9)
         ax.plot(hpf, lc50, marker='o', markersize=4, linewidth=1.2,
                 color=PUB_COLORS['Substrate'], zorder=10, label="Model LC50")
+        # An interval limit past the tested range is an extrapolation even when
+        # the point estimate is not, so either one earns the open marker.
+        extrapolated = [
+            e for e in fitted
+            if any(e.get(k) not in (None, RANGE_WITHIN)
+                   for k in ("range_flag", "ci_low_flag", "ci_high_flag"))
+        ]
+        if extrapolated:
+            ax.plot([e["hpf"] for e in extrapolated],
+                    [e["lc50_numeric"] for e in extrapolated],
+                    linestyle='none', marker='o', markersize=4, markerfacecolor='white',
+                    markeredgecolor=PUB_COLORS['Substrate'], zorder=11,
+                    label="Extrapolated")
+            # A reference line only for the side that is crossed: drawing the
+            # lowest concentration as well would stretch the log axis over a
+            # range the estimates never visit.
+            flags = {e.get(k) for e in extrapolated for k in ("range_flag", "ci_low_flag", "ci_high_flag")}
+            tops = [e["tested_max"] for e in fitted if e.get("tested_max")]
+            bottoms = [e["tested_min"] for e in fitted if e.get("tested_min")]
+            if RANGE_ABOVE in flags and tops:
+                ax.axhline(max(tops), color='gray', linestyle=':', linewidth=0.8,
+                           zorder=1, label="Highest tested")
+            if RANGE_BELOW in flags and bottoms:
+                ax.axhline(min(bottoms), color='gray', linestyle=':', linewidth=0.8,
+                           zorder=1, label="Lowest tested")
 
         tsk = [(e["hpf"], e["tsk_numeric"]) for e in series if e.get("tsk_numeric")]
         if tsk:

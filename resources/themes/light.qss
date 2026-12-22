@@ -405,3 +405,18 @@ QLabel#DropOverlay {
     border-radius: 8px;
     color: #1e1e1e;
 }
+
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    background-color: #ffffff;
+    border: 1px solid #8a8a8a;
+    border-radius: 3px;
+}
+QCheckBox::indicator:hover { border-color: #007acc; }
+QCheckBox::indicator:checked {
+    background-color: #007acc;
+    border-color: #007acc;
+    image: url(resources/icons/check-light.svg);
+}
+QCheckBox::indicator:disabled { background-color: #888888; border-color: #888888; }

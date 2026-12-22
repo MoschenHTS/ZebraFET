@@ -552,6 +552,7 @@ class MainWindow(QMainWindow):
     def _handle_settings_saved(self, requires_reload: bool):
         project_name = self.project_manager.get_project_name()
         self.setWindowTitle(f"ZebraFET - {project_name}")
+        self._sync_theme_to_project()
         if requires_reload:
             self._reload_project_pages()
 
@@ -638,6 +639,17 @@ class MainWindow(QMainWindow):
 
     def toggle_theme(self):
         self.theme_manager.toggle_theme()
+        self._on_theme_changed()
+
+    def _sync_theme_to_project(self) -> None:
+        manager = self.project_manager
+        before = self.theme_manager.current_theme
+        self.theme_manager.set_project_researcher(
+            manager.get_project_info().get("main_researcher") if manager else None)
+        if self.theme_manager.current_theme != before:
+            self._on_theme_changed()
+
+    def _on_theme_changed(self) -> None:
         self._update_theme_icon()
         self._refresh_themed_icons()
 
@@ -656,10 +668,12 @@ class MainWindow(QMainWindow):
                 button.setIcon(tinted_icon(icon_path))
         if getattr(self, "hub_page", None) is not None:
             self.hub_page.refresh_icons()
-        if getattr(self, "experiment_page", None) is not None:
-            self.experiment_page.refresh_view()
-        if getattr(self, "photo_assistant_page", None) is not None:
-            self.photo_assistant_page.refresh_view()
+        # The page attributes outlive their widgets once a project is closed.
+        live = [self.pages_widget.widget(i) for i in range(self.pages_widget.count())]
+        for page in (getattr(self, "experiment_page", None),
+                     getattr(self, "photo_assistant_page", None)):
+            if any(page is widget for widget in live):
+                page.refresh_view()
 
     def _cleanup_temp_pages(self):
         for page in self.temp_pages:
@@ -692,6 +706,7 @@ class MainWindow(QMainWindow):
         self._close_project_manager()
         self.project_manager = None
         self._update_project_actions()
+        self._sync_theme_to_project()
         self.pages_widget.setCurrentWidget(self.hub_page)
         self._set_project_pages_enabled(False)
         self.btn_hub.setChecked(True)
@@ -898,6 +913,7 @@ class MainWindow(QMainWindow):
         self._update_project_actions()
         
         try:
+            self._sync_theme_to_project()
             self._reload_project_pages(is_new_project=is_new_project)
             project_name = self.project_manager.get_project_name()
             self.setWindowTitle(f"ZebraFET - {project_name}")

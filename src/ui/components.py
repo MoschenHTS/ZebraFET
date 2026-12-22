@@ -10,6 +10,7 @@ from typing import Optional, Dict
 
 from src.core.project_manager import ProjectManager
 from src.core.utils import resource_path
+from src.core.constants import status_label
 
 class FlexibleDoubleValidator(QDoubleValidator):
     """
@@ -243,8 +244,7 @@ class WellWidget(QFrame):
         _size = min(self.width(), self.height()) - 4
         _label_side = int(_size * 0.65)
 
-        display_status = self.current_status
-        if "Absent" in display_status: display_status = "Absent"
+        display_status = status_label(self.current_status)
 
         # Base size in logical pixels, not points: pt is scaled by the platform DPI
         # (96/72 on Windows) and overflows the 65% box.

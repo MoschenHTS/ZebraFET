@@ -92,7 +92,7 @@ def test_status_buttons_name_their_hotkeys(manager):
     tips = [editor.status_buttons[s].toolTip() for s in (
         editor.STATUS_EMBRYO_ALIVE, editor.STATUS_EMBRYO_DEAD, editor.STATUS_HATCHED_ALIVE,
         editor.STATUS_HATCHED_DEAD, editor.STATUS_ABSENT)]
-    assert tips == [f"Press {n} to set this status." for n in range(1, 6)]
+    assert all(tip.startswith(f"Press {n} to set this status.") for n, tip in enumerate(tips, 1))
     editor.deleteLater()
 
 

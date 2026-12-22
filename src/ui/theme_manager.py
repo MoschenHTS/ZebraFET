@@ -19,6 +19,10 @@ class ThemeManager:
     SELECTABLE_THEMES = ("light", "dark")
     DEFAULT_THEME = "dark"
 
+    PERSONAL_THEME = "nini"
+    PERSONAL_RESEARCHER = "nini zimerman"
+    PERSONAL_SETTING_KEY = "Appearance/PersonalTheme"
+
     def __init__(self, app: QApplication, settings: QSettings):
         """
         Initializes the ThemeManager.
@@ -31,6 +35,7 @@ class ThemeManager:
         self.themes = self._load_themes()
         # The current theme will be set by apply_last_theme()
         self.current_theme = "" 
+        self._personal = False
 
     def _load_themes(self) -> dict:
         """
@@ -70,8 +75,10 @@ class ThemeManager:
         if theme_name in self.themes:
             self.current_theme = theme_name
             self.app.setStyleSheet(self.themes[theme_name])
-            # Save the chosen theme to settings for the next launch
-            self.settings.setValue(self.THEME_SETTING_KEY, theme_name)
+            # Saved under its own key while the third theme is on offer, so the
+            # everyday preference survives closing that project.
+            key = self.PERSONAL_SETTING_KEY if self._personal else self.THEME_SETTING_KEY
+            self.settings.setValue(key, theme_name)
             log.info(f"Applied and saved '{theme_name}' theme.")
         else:
             log.warning(f"Theme '{theme_name}' not found.")
@@ -91,9 +98,27 @@ class ThemeManager:
             last_theme = self.DEFAULT_THEME
         self.apply_theme(last_theme)
 
+    def set_project_researcher(self, name) -> None:
+        """Offers or withdraws the third theme according to the open project.
+
+        Args:
+            name (str | None): Main researcher of the open project, or None
+                when no project is open.
+        """
+        personal = " ".join((name or "").split()).casefold() == self.PERSONAL_RESEARCHER
+        if personal == self._personal:
+            return
+        self._personal = personal
+        if not personal:
+            self.apply_last_theme()
+            return
+        theme = self.settings.value(self.PERSONAL_SETTING_KEY, self.PERSONAL_THEME)
+        self.apply_theme(theme if theme in self.themes else self.PERSONAL_THEME)
+
     def toggle_theme(self):
         """ Switches between the light and dark themes. """
-        if self.current_theme == "light":
-            self.apply_theme("dark")
-        else:
-            self.apply_theme("light")
+        cycle = ["dark", "light"]
+        if self._personal:
+            cycle.insert(0, self.PERSONAL_THEME)
+        position = cycle.index(self.current_theme) if self.current_theme in cycle else -1
+        self.apply_theme(cycle[(position + 1) % len(cycle)])

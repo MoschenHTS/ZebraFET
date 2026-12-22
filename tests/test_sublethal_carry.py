@@ -159,7 +159,7 @@ class TestMigrationToV14:
         assert row[0] == 0
         version = legacy_project._conn.execute(
             "SELECT version FROM schema_version").fetchone()[0]
-        assert version == CURRENT_SCHEMA_VERSION == 14
+        assert version == CURRENT_SCHEMA_VERSION
 
     def test_a_project_that_already_has_the_column_still_opens(self, tmp_path):
         path = str(tmp_path / "Dup")

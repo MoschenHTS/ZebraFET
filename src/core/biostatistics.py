@@ -38,6 +38,10 @@ from src.core.constants import (  # noqa: F401  (re-exported for existing import
     CONTROL_MODE_POOLED, CONTROL_MODE_NEGATIVE, CONTROL_MODE_SOLVENT, CONTROL_MODES,
     NOEC_CORRECTION_HOLM, NOEC_CORRECTION_BONFERRONI, NOEC_CORRECTIONS,
     NOEC_CORRECTION_LABELS, NOEC_CORRECTION_SHORT_LABELS,
+    ABSENT_POLICY_MAJORITY, ABSENT_POLICY_EXCLUDE, ABSENT_POLICY_ALIVE,
+    ABSENT_POLICY_DEAD, ABSENT_POLICIES,
+    CONCENTRATION_BASIS_NOMINAL, CONCENTRATION_BASIS_MEASURED,
+    STATUS_LIVE_EMBRYO, STATUS_DEAD_EMBRYO,
 )
 
 log = logging.getLogger(__name__)
@@ -662,6 +666,71 @@ def format_ci_range(low: Optional[float], high: Optional[float]) -> str:
     return f"{low:.4f} – {high:.4f}"
 
 
+RANGE_WITHIN = "within"
+RANGE_ABOVE = "above"
+RANGE_BELOW = "below"
+
+
+def classify_range(value: Optional[float], x_min: float, x_max: float) -> Optional[str]:
+    """Where *value* lies relative to the tested concentrations, None if undefined."""
+    if value is None or not np.isfinite(value):
+        return None
+    if value > x_max:
+        return RANGE_ABOVE
+    if value < x_min:
+        return RANGE_BELOW
+    return RANGE_WITHIN
+
+
+def annotate_range(results: Dict[str, Any], x_data) -> Dict[str, Any]:
+    """Flag an LC50 or an interval limit that falls outside the tested concentrations.
+
+    A logistic curve extends past the data, so the fit returns a number there
+    whether or not the data support it. The flags let every display say so
+    instead of leaving the reader to compare against the dose list.
+    """
+    x_min, x_max = float(np.min(x_data)), float(np.max(x_data))
+    results["tested_min"], results["tested_max"] = x_min, x_max
+    results["range_flag"] = classify_range(results.get("lc50_numeric"), x_min, x_max)
+    results["ci_low_flag"] = classify_range(results.get("ci_low"), x_min, x_max)
+    results["ci_high_flag"] = classify_range(results.get("ci_high"), x_min, x_max)
+    return results
+
+
+def range_warnings(results: Dict[str, Any]) -> List[str]:
+    """Plain-language sentences for the flags set by annotate_range."""
+    out = []
+    side = {RANGE_ABOVE: "above the highest", RANGE_BELOW: "below the lowest"}
+    if results.get("range_flag") in side:
+        out.append(
+            f"The LC50 lies {side[results['range_flag']]} concentration tested and is an "
+            "extrapolation."
+        )
+    for key, name in (("ci_low_flag", "lower"), ("ci_high_flag", "upper")):
+        if results.get(key) in side:
+            out.append(
+                f"The {name} limit of the interval lies {side[results[key]]} concentration "
+                "tested and is an extrapolation."
+            )
+    return out
+
+
+def ec50_warnings(ti: Dict[str, Any]) -> List[str]:
+    """Plain-language sentences for the range flags of the malformation EC50 and the index."""
+    out = []
+    side = {RANGE_ABOVE: "above the highest", RANGE_BELOW: "below the lowest"}
+    if ti.get("ec50_range_flag") in side:
+        out.append(
+            f"The malformation EC50 lies {side[ti['ec50_range_flag']]} concentration tested "
+            "and is an extrapolation."
+        )
+    if ti.get("lc50_range_flag") in side:
+        out.append("The LC50 in the index is an extrapolation.")
+    if out and ti.get("ti_extrapolated"):
+        out.append("The teratogenic index inherits that uncertainty.")
+    return out
+
+
 def _format_lc50_with_ci(lc50_val: float, ci: Optional[tuple]) -> str:
     """Format an LC50 and its bootstrap interval for display."""
     if ci is None:
@@ -798,6 +867,7 @@ def calculate_lc50_robust(
 
         results["slope"] = f"{slope:.4f}"
         results["lc50_numeric"] = lc50_val
+        annotate_range(results, x_data)
 
         y_pred = logistic_function(x_data, *fit["params"])
         ss_res = np.sum((y_data - y_pred) ** 2)
@@ -949,7 +1019,7 @@ def select_best_model_lc50(
     ss_tot = np.sum((y_data - np.mean(y_data)) ** 2)
     r_squared = max(0.0, 1.0 - (ss_res / ss_tot)) if ss_tot > 0 else float("nan")
 
-    return {
+    return annotate_range({
         "lc50": lc50_str,
         "lc50_numeric": lc50_val,
         "slope": f"{slope:.4f}",
@@ -961,7 +1031,7 @@ def select_best_model_lc50(
         "ci_high": float(ci[1]) if ci is not None else None,
         "weighting": "binomial" if sigma is not None else "none",
         "model_info": _build_model_info("auto", best_bot, best_top, aic_table=aic_table),
-    }
+    }, x_data)
 
 
 def _pool_adjacent_violators(p: np.ndarray, weights: np.ndarray) -> np.ndarray:
@@ -1206,8 +1276,8 @@ def impute_absent_as_majority(
     Consequence to be aware of when interpreting the output: an imputed well is
     counted as an observation by every test downstream — Fisher's exact test and
     Cochran-Armitage included — so it contributes to n and narrows the intervals
-    as though it had been scored. The tie rule biases toward survival, and so
-    biases mortality, the LC50 and the NOEC upward rather than downward.
+    as though it had been scored. The tie rule favours survival, which biases
+    mortality downward and the LC50 and the NOEC upward.
     """
     _PRIORITY = ["Live Embryo", "Live Hatched", "Dead Embryo", "Dead Hatched"]
 
@@ -1246,6 +1316,192 @@ def impute_absent_as_majority(
     return df
 
 
+def apply_absent_policy(
+    df: pd.DataFrame,
+    absent_status: str,
+    policy: str = ABSENT_POLICY_MAJORITY,
+    group_cols: tuple = ("day", "conc_id"),
+    status_col: str = "status",
+) -> pd.DataFrame:
+    """
+    Resolve wells recorded as absent under one of four policies.
+
+    "exclude" leaves the status as absent: such a well is neither live nor dead,
+    so it drops out of every scored count without being removed from the frame,
+    which keeps it from being mistaken for an unrecorded well on a finalized day.
+    "alive" and "dead" assign the embryo (not hatched) status, the bounds that
+    bracket every other policy. An unknown policy falls back to the majority rule.
+    """
+    if policy == ABSENT_POLICY_EXCLUDE:
+        return df.copy()
+    if policy in (ABSENT_POLICY_ALIVE, ABSENT_POLICY_DEAD):
+        out = df.copy()
+        replacement = STATUS_LIVE_EMBRYO if policy == ABSENT_POLICY_ALIVE else STATUS_DEAD_EMBRYO
+        out.loc[out[status_col] == absent_status, status_col] = replacement
+        return out
+    return impute_absent_as_majority(df, absent_status, group_cols=group_cols,
+                                     status_col=status_col)
+
+
+
+
+PLATE_PERMUTATIONS = 10000
+PLATE_SEED = 15
+
+
+def plate_heterogeneity(
+    day_df: pd.DataFrame,
+    n_perm: int = PLATE_PERMUTATIONS,
+    seed: int = PLATE_SEED,
+) -> tuple:
+    """
+    Per-plate counts for every group, and a test that mortality is the same on
+    every plate that carries the group.
+
+    Wells are pooled by group in every endpoint, which is sound only if the plates
+    are exchangeable. The statistic is the Pearson chi-square of deaths against
+    plate, and its null distribution comes from permuting the scored wells'
+    outcomes across plates, because the 2 x k counts are too small for the
+    asymptotic approximation. The p-values are then Holm-adjusted across the
+    groups tested. This is a screen: it does not change any estimate.
+
+    Returns (plates, tests): ``plates`` has one row per group and plate with the
+    scored and dead wells; ``tests`` has one row per group with the number of
+    plates, the statistic, p and the Holm-adjusted p (None where the group has a
+    single plate or no variation to test).
+    """
+    scored = day_df[(day_df["dead"] + day_df["live"]) > 0]
+    plate_rows, test_rows = [], []
+    rng = np.random.default_rng(seed)
+    for cid, grp in scored.groupby("conc_id", sort=False):
+        by_plate = grp.groupby("plate")
+        dead = by_plate["dead"].sum().astype(int)
+        n = by_plate.size().astype(int)
+        for plate in n.index:
+            plate_rows.append({
+                "conc_id": cid, "conc_type": grp["conc_type"].iloc[0],
+                "conc_value": grp["conc_value"].iloc[0], "plate": int(plate),
+                "scored": int(n[plate]), "dead": int(dead[plate]),
+            })
+        total, deaths = int(n.sum()), int(dead.sum())
+        row = {"conc_id": cid, "conc_type": grp["conc_type"].iloc[0],
+               "conc_value": grp["conc_value"].iloc[0], "plates": len(n),
+               "chi2": None, "p": None}
+        if len(n) > 1 and 0 < deaths < total:
+            share = deaths / total
+            expected = n.values * share
+            variance = n.values * share * (1 - share)
+            observed_stat = float((((dead.values - expected) ** 2) / variance).sum())
+            outcomes = np.zeros(total, dtype=int)
+            outcomes[:deaths] = 1
+            shuffled = rng.permuted(np.tile(outcomes, (n_perm, 1)), axis=1)
+            edges = np.concatenate([[0], np.cumsum(n.values)])
+            perm_dead = np.stack(
+                [shuffled[:, edges[i]:edges[i + 1]].sum(axis=1) for i in range(len(n))], axis=1
+            )
+            stats = (((perm_dead - expected) ** 2) / variance).sum(axis=1)
+            row["chi2"] = observed_stat
+            row["p"] = float((1 + np.sum(stats >= observed_stat - 1e-9)) / (1 + n_perm))
+        test_rows.append(row)
+
+    tests = pd.DataFrame(test_rows, columns=["conc_id", "conc_type", "conc_value",
+                                             "plates", "chi2", "p"])
+    tests["p_holm"] = None
+    testable = tests["p"].notna()
+    if testable.any():
+        order = tests.loc[testable, "p"].sort_values().index
+        m, running = len(order), 0.0
+        for rank, idx in enumerate(order):
+            running = max(running, min(1.0, (m - rank) * float(tests.at[idx, "p"])))
+            tests.at[idx, "p_holm"] = running
+    plates = pd.DataFrame(plate_rows, columns=["conc_id", "conc_type", "conc_value",
+                                               "plate", "scored", "dead"])
+    return (plates.sort_values(["conc_value", "plate"], kind="stable").reset_index(drop=True),
+            tests.sort_values("conc_value", kind="stable").reset_index(drop=True))
+
+
+def resolve_concentrations(concentrations: List[Dict[str, Any]],
+                           basis: str = CONCENTRATION_BASIS_NOMINAL) -> List[Dict[str, Any]]:
+    """
+    Copy each group with ``value`` set to the concentration used for estimation.
+
+    Only substance groups move to their measured value: a control's concentration
+    is zero by design and takes no part in the fit. A substance group with no
+    usable measurement (blank, or not above zero, which the log-scale fit cannot
+    place) keeps its nominal value and says so in ``basis_used``, so a mixed
+    study is never reported as wholly measured.
+    """
+    resolved = []
+    for c in concentrations or []:
+        nominal = float(c.get("value") or 0.0)
+        measured = c.get("measured_value")
+        measured = float(measured) if measured is not None else None
+        used, value = CONCENTRATION_BASIS_NOMINAL, nominal
+        if basis == CONCENTRATION_BASIS_MEASURED and c.get("type") == "Substrate":
+            if measured is not None and measured > 0:
+                used, value = CONCENTRATION_BASIS_MEASURED, measured
+        deviation = ((measured - nominal) / nominal * 100.0
+                     if measured is not None and nominal > 0 else None)
+        unusable = (c.get("type") == "Substrate" and measured is not None and measured <= 0)
+        resolved.append({**c, "value": value, "nominal_value": nominal,
+                         "measured_value": measured, "basis_used": used,
+                         "deviation_pct": deviation, "measured_unusable": unusable})
+    return resolved
+
+
+DATA_HANDLING_COLUMNS = [
+    "day", "conc_id", "conc_type", "conc_value", "assigned", "entered",
+    "carried_forward", "unrecorded", "absent_recorded", "absent_imputed",
+    "absent_excluded", "scored",
+]
+
+
+def data_handling_table(
+    df: pd.DataFrame,
+    groups: pd.DataFrame,
+    assigned: Dict[str, int],
+    finalized_days,
+    absent_status: str,
+    recorded_col: str = "status_recorded",
+) -> pd.DataFrame:
+    """
+    Per group and day, how many wells entered the analysis and by what route.
+
+    ``df`` holds one row per well-day after the absent-well policy was applied,
+    with the status as recorded in ``recorded_col`` and the derived-row flag in
+    ``auto_filled``. ``groups`` supplies conc_id, conc_type and conc_value for
+    every laid-out group, including groups that have no rows at all.
+
+    A well with no row is counted as scored (alive) only on a finalized day;
+    on an open day it has not been scored yet and stays out of ``scored``.
+    ``assigned`` = ``entered`` + ``carried_forward`` + ``unrecorded`` for every
+    group and day.
+    """
+    finalized = {int(d) for d in finalized_days or []}
+    days = sorted(int(d) for d in df["day"].unique()) if not df.empty else []
+    out = []
+    for _, g in groups.iterrows():
+        cid = g["conc_id"]
+        n_assigned = int(assigned.get(cid, 0))
+        for day in days:
+            rows = df[(df["conc_id"] == cid) & (df["day"] == day)]
+            carried = int((rows["auto_filled"] == 1).sum()) if len(rows) else 0
+            absent_rec = int((rows[recorded_col] == absent_status).sum()) if len(rows) else 0
+            still_absent = int((rows["status"] == absent_status).sum()) if len(rows) else 0
+            unrecorded = max(n_assigned - len(rows), 0)
+            scored = int((rows["dead"] + rows["live"]).sum()) if len(rows) else 0
+            if day in finalized:
+                scored += unrecorded
+            out.append({
+                "day": day, "conc_id": cid, "conc_type": g["conc_type"],
+                "conc_value": g["conc_value"], "assigned": n_assigned,
+                "entered": len(rows) - carried, "carried_forward": carried,
+                "unrecorded": unrecorded, "absent_recorded": absent_rec,
+                "absent_imputed": absent_rec - still_absent,
+                "absent_excluded": still_absent, "scored": scored,
+            })
+    table = pd.DataFrame(out, columns=DATA_HANDLING_COLUMNS)
+    return table.sort_values(["day", "conc_value"], kind="stable").reset_index(drop=True)
 
 
 def calculate_noec_loec_with_correction(
@@ -1954,7 +2210,8 @@ def calculate_teratogenic_index(summary_df: pd.DataFrame, lc50_numeric: Optional
                                 bottom: Optional[float] = None,
                                 top: Optional[float] = None,
                                 abbott: bool = False,
-                                control_mode: str = CONTROL_MODE_POOLED) -> Dict[str, Any]:
+                                control_mode: str = CONTROL_MODE_POOLED,
+                                lc50_range_flag: Optional[str] = None) -> Dict[str, Any]:
     """
     Malformation EC50 and Teratogenic Index (TI = LC50 / EC50_malformation).
 
@@ -1980,10 +2237,14 @@ def calculate_teratogenic_index(summary_df: pd.DataFrame, lc50_numeric: Optional
     bottom, top : fixed asymptotes, matching those used for the mortality fit.
     abbott : correct the malformation response for control malformation.
     control_mode : which control supplies that background.
+    lc50_range_flag : where the mortality LC50 lies relative to the tested
+        concentrations (see classify_range); the index is an extrapolation when
+        either of its two concentrations is.
 
     Returns
     -------
-    dict with keys 'ec50_malformation', 'teratogenic_index', 'interpretation'.
+    dict with keys 'ec50_malformation', 'teratogenic_index', 'interpretation',
+    'ec50_range_flag' and 'ti_extrapolated'.
     """
     result: Dict[str, Any] = {
         "ec50_malformation": "Not Calculated",
@@ -1997,6 +2258,9 @@ def calculate_teratogenic_index(summary_df: pd.DataFrame, lc50_numeric: Optional
         # divides by, rather than having to assume it.
         "weighting": None,
         "interpretation": "",
+        "ec50_range_flag": None,
+        "lc50_range_flag": lc50_range_flag,
+        "ti_extrapolated": False,
     }
     if summary_df is None or summary_df.empty or "malformed" not in summary_df.columns:
         return result
@@ -2056,6 +2320,10 @@ def calculate_teratogenic_index(summary_df: pd.DataFrame, lc50_numeric: Optional
         return result
     result["ec50_malformation"] = f"{ec50:.4f}"
     result["ec50_numeric"] = ec50
+    result["ec50_range_flag"] = classify_range(
+        ec50, min(p["x"] for p in plot_data), max(p["x"] for p in plot_data))
+    result["ti_extrapolated"] = any(
+        flag not in (None, RANGE_WITHIN) for flag in (result["ec50_range_flag"], lc50_range_flag))
 
     if lc50_numeric is not None and np.isfinite(lc50_numeric) and ec50 > 0:
         ti = lc50_numeric / ec50

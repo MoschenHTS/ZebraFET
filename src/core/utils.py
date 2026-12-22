@@ -77,7 +77,7 @@ def create_icon(icon_name: str):
     return _icon_cache[icon_name]
 
 
-_ICON_STROKE_FOR_THEME = {"dark": "#e6e6e6"}
+_ICON_STROKE_FOR_THEME = {"dark": "#e6e6e6", "nini": "#0F3D39"}
 _tinted_cache: dict = {}
 
 

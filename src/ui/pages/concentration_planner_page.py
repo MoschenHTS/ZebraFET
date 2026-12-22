@@ -1,6 +1,6 @@
 # concentration_planner_page.py
 import math
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QTableWidget, QHeaderView, QTableWidgetItem,
                              QGridLayout, QComboBox, QDoubleSpinBox, QMessageBox,
                              QCheckBox, QGroupBox, QColorDialog, QScrollArea, QSpinBox)
@@ -8,7 +8,8 @@ from PySide6.QtCore import Qt, Signal, QLocale
 from PySide6.QtGui import QColor, QIntValidator, QDoubleValidator
 
 from src.ui.components import FloatingLabelLineEdit
-from src.core.constants import CONCENTRATION_TYPE_MAP, CONCENTRATION_TYPE_REVERSE
+from src.core.constants import (CONCENTRATION_TYPE_MAP, CONCENTRATION_TYPE_REVERSE,
+                                CONCENTRATION_BASES, CONCENTRATION_BASIS_LABELS)
 from src.ui.typography import scaled_pt
 from src.ui.pages.group_table import rows_hold_entries
 
@@ -80,23 +81,54 @@ class ConcentrationPlannerPage(QWidget):
         title_label.setWordWrap(True)
 
         self.table = QTableWidget()
-        self.table.setColumnCount(6)
-        self.table.setHorizontalHeaderLabels(["ID", "Type", "Conc. (unit)", "Wells/Rep", "Per Plate", "Color"])
+        headers = ["ID", "Type", "Conc. (unit)", "Wells/Rep", "Per Plate", "Color"]
+        if self.is_editing:
+            headers += ["Measured", "Deviation (%)"]
+        self.table.setColumnCount(len(headers))
+        self.table.setHorizontalHeaderLabels(headers)
         _header = self.table.horizontalHeader()
         _header.setSectionResizeMode(QHeaderView.Interactive)
         _header.setMinimumSectionSize(60)
         _header.resizeSection(0, 45)
-        _header.resizeSection(1, 100)
-        _header.resizeSection(2, 110)
+        _header.resizeSection(1, 130)
+        _header.resizeSection(2, 130)
         _header.resizeSection(3, 85)
         _header.resizeSection(4, 80)
         _header.setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        if self.is_editing:
+            _header.resizeSection(6, 170)
+            _header.setStretchLastSection(True)
+            self.table.horizontalHeaderItem(7).setToolTip("(measured \u2212 nominal) / nominal")
+            self.table.horizontalHeaderItem(6).setToolTip(
+                "Analytically measured concentration of a substance group; leave blank if not measured.")
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
 
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(self.ROW_HEIGHT)
 
         left_layout.addWidget(title_label)
+        if self.is_editing:
+            basis_row = QHBoxLayout()
+            basis_row.addWidget(QLabel("Estimate endpoints on:"))
+            self.basis_combo = QComboBox()
+            for basis in CONCENTRATION_BASES:
+                self.basis_combo.addItem(CONCENTRATION_BASIS_LABELS[basis], basis)
+            self.basis_combo.setToolTip(
+                "The concentrations the curves, the LC50, the NOEC and the LOEC are "
+                "estimated on. The report lists both values for every group."
+            )
+            self.basis_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            if self._manager is not None:
+                stored = self._manager.get_project_info().get("concentration_basis")
+                index = self.basis_combo.findData(stored)
+                if index >= 0:
+                    self.basis_combo.setCurrentIndex(index)
+            basis_row.addWidget(self.basis_combo)
+            basis_row.addStretch()
+            left_layout.addLayout(basis_row)
+            self.basis_note = QLabel("")
+            self.basis_note.setWordWrap(True)
+            left_layout.addWidget(self.basis_note)
         left_layout.addWidget(self.table)
 
         right_scroll_area = QScrollArea()
@@ -282,6 +314,7 @@ class ConcentrationPlannerPage(QWidget):
         self._applied_counts = tuple(edit.text() for edit in self._count_edits())
         self.table.blockSignals(False)
         self._calculate_requirements()
+        self._refresh_measured_cells()
 
     def _disconnect_row_signals(self, row: int) -> None:
         """Disconnect all managed signals for a specific row."""
@@ -349,6 +382,9 @@ class ConcentrationPlannerPage(QWidget):
         self._describe_color_button(color_button, row, color)
         self.table.setCellWidget(row, 5, color_button)
 
+        if self.is_editing:
+            self._populate_measured_cells(row, conc_spinbox, data)
+
         if data:
             conc_spinbox.setValue(data.get("value", 0.0))
             wells_spinbox.setValue(data.get("wells", self.DEFAULT_WELLS))
@@ -367,6 +403,75 @@ class ConcentrationPlannerPage(QWidget):
         self._row_connections[row].append(
             color_button.clicked.connect(self._open_color_picker)
         )
+
+    NOT_MEASURED = -1.0
+
+    def _populate_measured_cells(self, row: int, conc_spinbox: QDoubleSpinBox,
+                                 data: Optional[Dict]) -> None:
+        """Measured concentration (blank until recorded) and its deviation from nominal."""
+        measured = QDoubleSpinBox()
+        measured.setRange(self.NOT_MEASURED, 10000)
+        measured.setDecimals(4)
+        measured.setMinimumWidth(90)
+        measured.setSpecialValueText("not measured")
+        saved = data.get("measured_value") if data else None
+        measured.setValue(saved if saved is not None else self.NOT_MEASURED)
+        self.table.setCellWidget(row, 6, measured)
+
+        deviation = QTableWidgetItem("")
+        deviation.setFlags(deviation.flags() & ~Qt.ItemIsEditable)
+        deviation.setTextAlignment(Qt.AlignCenter)
+        self.table.setItem(row, 7, deviation)
+
+        update = lambda *_: self._update_deviation(row)
+        self._row_connections[row].append(measured.valueChanged.connect(update))
+        self._row_connections[row].append(conc_spinbox.valueChanged.connect(update))
+        self._row_connections[row].append(measured.valueChanged.connect(self._update_basis_note))
+
+    def _update_deviation(self, row: int) -> None:
+        nominal_box = self.table.cellWidget(row, 2)
+        measured_box = self.table.cellWidget(row, 6)
+        item = self.table.item(row, 7)
+        if nominal_box is None or measured_box is None or item is None:
+            return
+        nominal, measured = nominal_box.value(), measured_box.value()
+        if measured < 0 or nominal <= 0 or not self._is_substance_row(row):
+            item.setText("")
+        elif measured == 0:
+            item.setText("not used (zero)")
+        else:
+            item.setText(f"{(measured - nominal) / nominal * 100:+.1f}")
+
+    def _is_substance_row(self, row: int) -> bool:
+        type_item = self.table.item(row, 1)
+        return type_item is not None and type_item.text() == self.TYPE_MAP["Substrate"]
+
+    def _refresh_measured_cells(self) -> None:
+        """Only substance groups take a measured value, and a row's type follows its position."""
+        if self.table.columnCount() <= 6:
+            return
+        for row in range(self.table.rowCount()):
+            box = self.table.cellWidget(row, 6)
+            if box is None:
+                continue
+            substance = self._is_substance_row(row)
+            if not substance and box.value() >= 0:
+                box.setValue(self.NOT_MEASURED)
+            box.setEnabled(substance)
+            self._update_deviation(row)
+        self._update_basis_note()
+
+    def _update_basis_note(self, *_args) -> None:
+        if not hasattr(self, "basis_note"):
+            return
+        values = [self.table.cellWidget(r, 6).value() for r in range(self.table.rowCount())
+                  if self._is_substance_row(r) and self.table.cellWidget(r, 6) is not None]
+        usable = sum(1 for v in values if v > 0)
+        zero = sum(1 for v in values if v == 0)
+        text = f"Measured values used for {usable} of {len(values)} concentrations."
+        if zero:
+            text += f" {zero} recorded as zero {'is' if zero == 1 else 'are'} not used."
+        self.basis_note.setText(text + " Groups without a usable value keep their nominal value.")
 
     def _describe_color_button(self, button: QPushButton, row: int, color: QColor) -> None:
         """Give a bare color swatch a name and a tooltip naming its group."""
@@ -479,9 +584,16 @@ class ConcentrationPlannerPage(QWidget):
                 "replicates": replicates,
                 "wells": self.table.cellWidget(row, 3).value(),
                 "per_plate": self.table.cellWidget(row, 4).findChild(QCheckBox).isChecked(),
-                "color": color_hex
+                "color": color_hex,
+                "measured_value": self._measured_at(row),
             })
         return concentrations
+
+    def _measured_at(self, row: int) -> Optional[float]:
+        box = self.table.cellWidget(row, 6) if self.table.columnCount() > 6 else None
+        if box is None or box.value() < 0 or not self._is_substance_row(row):
+            return None
+        return box.value()
 
     def _save_settings(self) -> None:
         """
@@ -500,6 +612,7 @@ class ConcentrationPlannerPage(QWidget):
 
         if self._manager is not None:
             self._manager.set_concentrations(concentrations, required_embryos, required_plates)
+            self._manager.update_project_info(concentration_basis=self.basis_combo.currentData())
         else:
             self.data["concentration_settings"] = {"concentrations": concentrations}
 
@@ -548,3 +661,4 @@ class ConcentrationPlannerPage(QWidget):
 
         self._applied_counts = tuple(edit.text() for edit in self._count_edits())
         self._calculate_requirements()
+        self._refresh_measured_cells()
